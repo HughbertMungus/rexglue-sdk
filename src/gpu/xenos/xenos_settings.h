@@ -66,9 +66,10 @@ class XenosSettings : public SettingOwner {
   REX_SETTING(bool, render_target_update_fast_path_verify, false,
               "With render_target_update_fast_path, run the full update anyway where the fast "
               "path applies and count disagreements (fps log rfm=)");
-  REX_SETTING(bool, texture_lookup_memo, true,
-              "Remember recent fetch constant key -> texture lookups, so a slot switching back to a "
-              "texture skips the texture map lookup and the scaled resolve layout computation");
+  REX_SETTING(
+      bool, texture_lookup_memo, true,
+      "Remember recent fetch constant key -> texture lookups, so a slot switching back to a "
+      "texture skips the texture map lookup and the scaled resolve layout computation");
   REX_SETTING(bool, pre_mask_resolve_l2_block, true,
               "Mask scaled resolve L2 blocks to the write range before iterating");
   REX_SETTING(bool, force_convert_line_loops_to_strips, false,
@@ -95,11 +96,12 @@ class XenosSettings : public SettingOwner {
   REX_SETTING(bool, shared_memory_fast_path, false,
               "Answer GPU memory range requests whose pages are all valid without the lock, sort "
               "and merge");
-  REX_SETTING(i32, cpu_write_invalidation_pages_log2, 6,
-              "How far a CPU write's invalidation of GPU memory widens around the written pages, as "
-              "log2 pages (0 = only the written pages, 6 = up to the 64 page block). Wider means "
-              "fewer write faults but more valid data uploaded again",
-              Range{0, 6});
+  REX_SETTING(
+      i32, cpu_write_invalidation_pages_log2, 6,
+      "How far a CPU write's invalidation of GPU memory widens around the written pages, as "
+      "log2 pages (0 = only the written pages, 6 = up to the 64 page block). Wider means "
+      "fewer write faults but more valid data uploaded again",
+      Range{0, 6});
   REX_SETTING(bool, occlusion_query_enable, true, "Enable host occlusion query handling");
   REX_SETTING(bool, readback_resolve_half_pixel_offset, false,
               "When draw resolution scaling is active, sample from the center of each scaled block "

@@ -359,73 +359,73 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
     }
   };
   {
-  REXGPU_TEX_ZONE(rexgpu_tex_slots, "tex_slots");
-  u32 textures_remaining = used_texture_mask & ~texture_bindings_in_sync_;
-  u32 index = 0;
-  while (rex::bit_scan_forward(textures_remaining, &index)) {
-    u32 index_bit = UINT32_C(1) << index;
-    textures_remaining &= ~index_bit;
-    TextureBinding& binding = texture_bindings_[index];
-    xenos::TextureFetch fetch = regs.GetTextureFetch(index);
-    TextureKey old_key = binding.key;
-    u8 old_swizzled_signs = binding.swizzled_signs;
-    GetTextureKeyFromFetchConstant(fetch, binding.key, &binding.swizzled_signs);
-    texture_bindings_in_sync_ |= index_bit;
-    if (!binding.key.is_valid) {
-      if (old_key.is_valid) {
+    REXGPU_TEX_ZONE(rexgpu_tex_slots, "tex_slots");
+    u32 textures_remaining = used_texture_mask & ~texture_bindings_in_sync_;
+    u32 index = 0;
+    while (rex::bit_scan_forward(textures_remaining, &index)) {
+      u32 index_bit = UINT32_C(1) << index;
+      textures_remaining &= ~index_bit;
+      TextureBinding& binding = texture_bindings_[index];
+      xenos::TextureFetch fetch = regs.GetTextureFetch(index);
+      TextureKey old_key = binding.key;
+      u8 old_swizzled_signs = binding.swizzled_signs;
+      GetTextureKeyFromFetchConstant(fetch, binding.key, &binding.swizzled_signs);
+      texture_bindings_in_sync_ |= index_bit;
+      if (!binding.key.is_valid) {
+        if (old_key.is_valid) {
+          bindings_changed |= index_bit;
+        }
+        binding.Reset();
+        continue;
+      }
+      u32 old_host_swizzle = binding.host_swizzle;
+      binding.host_swizzle = GuestToHostSwizzle(fetch.swizzle, GetHostFormatSwizzle(binding.key));
+
+      bool key_changed = binding.key != old_key;
+      bool any_sign_was_not_signed = xenos::HasNonSignedComponent(old_swizzled_signs);
+      bool any_sign_was_signed = xenos::HasSignedComponent(old_swizzled_signs);
+      bool any_sign_is_not_signed = xenos::HasNonSignedComponent(binding.swizzled_signs);
+      bool any_sign_is_signed = xenos::HasSignedComponent(binding.swizzled_signs);
+      if (key_changed || binding.host_swizzle != old_host_swizzle ||
+          any_sign_is_not_signed != any_sign_was_not_signed ||
+          any_sign_is_signed != any_sign_was_signed) {
         bindings_changed |= index_bit;
       }
-      binding.Reset();
-      continue;
-    }
-    u32 old_host_swizzle = binding.host_swizzle;
-    binding.host_swizzle = GuestToHostSwizzle(fetch.swizzle, GetHostFormatSwizzle(binding.key));
-
-    bool key_changed = binding.key != old_key;
-    bool any_sign_was_not_signed = xenos::HasNonSignedComponent(old_swizzled_signs);
-    bool any_sign_was_signed = xenos::HasSignedComponent(old_swizzled_signs);
-    bool any_sign_is_not_signed = xenos::HasNonSignedComponent(binding.swizzled_signs);
-    bool any_sign_is_signed = xenos::HasSignedComponent(binding.swizzled_signs);
-    if (key_changed || binding.host_swizzle != old_host_swizzle ||
-        any_sign_is_not_signed != any_sign_was_not_signed ||
-        any_sign_is_signed != any_sign_was_signed) {
-      bindings_changed |= index_bit;
-    }
-    bool load_unsigned_data = false, load_signed_data = false;
-    if (IsSignedVersionSeparateForFormat(binding.key)) {
-      // Previous signedness, not binding.texture, is checked so failed loads are not retried.
-      if (any_sign_is_not_signed) {
-        if (key_changed || !any_sign_was_not_signed) {
+      bool load_unsigned_data = false, load_signed_data = false;
+      if (IsSignedVersionSeparateForFormat(binding.key)) {
+        // Previous signedness, not binding.texture, is checked so failed loads are not retried.
+        if (any_sign_is_not_signed) {
+          if (key_changed || !any_sign_was_not_signed) {
+            binding.texture = FindOrCreateTextureMemoized(binding.key);
+            load_unsigned_data = true;
+          }
+        } else {
+          binding.texture = nullptr;
+        }
+        if (any_sign_is_signed) {
+          if (key_changed || !any_sign_was_signed) {
+            TextureKey signed_key = binding.key;
+            signed_key.signed_separate = 1;
+            binding.texture_signed = FindOrCreateTextureMemoized(signed_key);
+            load_signed_data = true;
+          }
+        } else {
+          binding.texture_signed = nullptr;
+        }
+      } else {
+        if (key_changed) {
           binding.texture = FindOrCreateTextureMemoized(binding.key);
           load_unsigned_data = true;
         }
-      } else {
-        binding.texture = nullptr;
-      }
-      if (any_sign_is_signed) {
-        if (key_changed || !any_sign_was_signed) {
-          TextureKey signed_key = binding.key;
-          signed_key.signed_separate = 1;
-          binding.texture_signed = FindOrCreateTextureMemoized(signed_key);
-          load_signed_data = true;
-        }
-      } else {
         binding.texture_signed = nullptr;
       }
-    } else {
-      if (key_changed) {
-        binding.texture = FindOrCreateTextureMemoized(binding.key);
-        load_unsigned_data = true;
+      if (load_unsigned_data) {
+        queue_pending_texture_load(binding.texture);
       }
-      binding.texture_signed = nullptr;
+      if (load_signed_data) {
+        queue_pending_texture_load(binding.texture_signed);
+      }
     }
-    if (load_unsigned_data) {
-      queue_pending_texture_load(binding.texture);
-    }
-    if (load_signed_data) {
-      queue_pending_texture_load(binding.texture_signed);
-    }
-  }
   }
 
   REX_PROFILE_PLOT("gpu/texture_cache/request_textures_pending_load_count",
@@ -434,29 +434,29 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
                    static_cast<u32>(pending_shared_memory_ranges.size()));
 
   if (!pending_texture_loads.empty() || !pending_shared_memory_ranges.empty()) {
-  REXGPU_TEX_ZONE(rexgpu_tex_loads, "tex_loads");
-  bool batched_shared_memory_request_succeeded = true;
-  std::vector<std::pair<u32, u32>> pending_shared_memory_range_pairs;
-  if (!pending_shared_memory_ranges.empty()) {
-    pending_shared_memory_range_pairs.reserve(pending_shared_memory_ranges.size());
-    for (const PendingSharedMemoryRange& pending_range : pending_shared_memory_ranges) {
-      pending_shared_memory_range_pairs.emplace_back(pending_range.start, pending_range.length);
+    REXGPU_TEX_ZONE(rexgpu_tex_loads, "tex_loads");
+    bool batched_shared_memory_request_succeeded = true;
+    std::vector<std::pair<u32, u32>> pending_shared_memory_range_pairs;
+    if (!pending_shared_memory_ranges.empty()) {
+      pending_shared_memory_range_pairs.reserve(pending_shared_memory_ranges.size());
+      for (const PendingSharedMemoryRange& pending_range : pending_shared_memory_ranges) {
+        pending_shared_memory_range_pairs.emplace_back(pending_range.start, pending_range.length);
+      }
+      batched_shared_memory_request_succeeded = GetSharedMemory().RequestRanges(
+          pending_shared_memory_range_pairs.data(), pending_shared_memory_range_pairs.size());
     }
-    batched_shared_memory_request_succeeded = GetSharedMemory().RequestRanges(
-        pending_shared_memory_range_pairs.data(), pending_shared_memory_range_pairs.size());
-  }
 
-  if (batched_shared_memory_request_succeeded) {
-    for (const PendingTextureLoad& pending_load : pending_texture_loads) {
-      CommitPreparedTextureLoad(pending_load);
-    }
-  } else {
-    for (const PendingTextureLoad& pending_load : pending_texture_loads) {
-      if (pending_load.texture != nullptr) {
-        LoadTextureData(*pending_load.texture);
+    if (batched_shared_memory_request_succeeded) {
+      for (const PendingTextureLoad& pending_load : pending_texture_loads) {
+        CommitPreparedTextureLoad(pending_load);
+      }
+    } else {
+      for (const PendingTextureLoad& pending_load : pending_texture_loads) {
+        if (pending_load.texture != nullptr) {
+          LoadTextureData(*pending_load.texture);
+        }
       }
     }
-  }
   }
   if (bindings_changed) {
     REXGPU_TEX_ZONE(rexgpu_tex_host_bindings, "tex_host_bindings");
@@ -800,11 +800,11 @@ TextureCache::Texture* TextureCache::FindOrCreateTextureMemoized(const TextureKe
     // FindOrCreateTexture does, with the layout extents it computed.
     const TextureLookupMemoEntry& hit = set.ways[way];
     const ScaledResolveDecision& decision = hit.decision;
-    bool scaled = decision.checked &&
-                  ((decision.base_extent &&
-                    IsRangeScaledResolved(key.base_page << 12, decision.base_extent)) ||
-                   (decision.mips_extent &&
-                    IsRangeScaledResolved(key.mip_page << 12, decision.mips_extent)));
+    bool scaled =
+        decision.checked &&
+        ((decision.base_extent &&
+          IsRangeScaledResolved(key.base_page << 12, decision.base_extent)) ||
+         (decision.mips_extent && IsRangeScaledResolved(key.mip_page << 12, decision.mips_extent)));
     if (scaled == decision.scaled) {
       ++texture_lookup_memo_hits_;
       set.mru = way;

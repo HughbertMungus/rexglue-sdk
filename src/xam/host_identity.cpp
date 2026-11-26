@@ -50,7 +50,7 @@ u64 SplitMix64(u64 x) {
 }  // namespace
 
 u64 HostMachineHash() {
-  static const u64 cached = [] {
+  static const u64 kCached = [] {
 #if REX_PLATFORM_WIN32
     char guid[64] = {};
     DWORD guid_size = sizeof(guid);
@@ -74,11 +74,11 @@ u64 HostMachineHash() {
     // No machine id: the old constant identity, as before this change.
     return u64{0xBABEBABEBABEull};
   }();
-  return cached;
+  return kCached;
 }
 
 u32 HostLanAddress() {
-  static const u32 cached = [] {
+  static const u32 kCached = [] {
     u32 address = INADDR_LOOPBACK;
     rex::platform::Socket probe = rex::platform::Socket::Create(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (probe.IsValid()) {
@@ -98,7 +98,7 @@ u32 HostLanAddress() {
     }
     return address;
   }();
-  return cached;
+  return kCached;
 }
 
 void HostEthernetAddress(u8 out_mac[6]) {

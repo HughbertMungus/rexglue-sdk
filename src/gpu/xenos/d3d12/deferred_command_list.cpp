@@ -43,18 +43,47 @@ struct CommandCensus {
 CommandCensus g_command_census;
 
 const char* CommandName(u32 command) {
-  static const char* const kNames[] = {
-      "ClearDepthStencilView", "ClearRenderTargetView", "ClearUAVUint", "CopyBufferRegion",
-      "CopyResource", "CopyTexture", "CopyTextureRegion", "Dispatch", "DrawIndexedInstanced",
-      "DrawInstanced", "BeginQuery", "EndQuery", "ResolveQueryData", "IASetIndexBuffer",
-      "IASetPrimitiveTopology", "IASetVertexBuffers", "OMSetBlendFactor", "OMSetRenderTargets",
-      "OMSetStencilRef", "ResourceBarrier", "RSSetScissorRect", "RSSetViewport",
-      "SetComputeRoot32BitConstants", "SetGraphicsRoot32BitConstants", "SetComputeRootCBV",
-      "SetGraphicsRootCBV", "SetComputeRootDescriptorTable", "SetGraphicsRootDescriptorTable",
-      "SetComputeRootSRV", "SetGraphicsRootSRV", "SetComputeRootSignature",
-      "SetGraphicsRootSignature", "SetComputeRootUAV", "SetGraphicsRootUAV", "SetDescriptorHeaps",
-      "SetPipelineState", "SetPipelineStateHandle", "SetSamplePositions", "BeginDebugMarker",
-      "EndDebugMarker", "InsertDebugMarker"};
+  static const char* const kNames[] = {"ClearDepthStencilView",
+                                       "ClearRenderTargetView",
+                                       "ClearUAVUint",
+                                       "CopyBufferRegion",
+                                       "CopyResource",
+                                       "CopyTexture",
+                                       "CopyTextureRegion",
+                                       "Dispatch",
+                                       "DrawIndexedInstanced",
+                                       "DrawInstanced",
+                                       "BeginQuery",
+                                       "EndQuery",
+                                       "ResolveQueryData",
+                                       "IASetIndexBuffer",
+                                       "IASetPrimitiveTopology",
+                                       "IASetVertexBuffers",
+                                       "OMSetBlendFactor",
+                                       "OMSetRenderTargets",
+                                       "OMSetStencilRef",
+                                       "ResourceBarrier",
+                                       "RSSetScissorRect",
+                                       "RSSetViewport",
+                                       "SetComputeRoot32BitConstants",
+                                       "SetGraphicsRoot32BitConstants",
+                                       "SetComputeRootCBV",
+                                       "SetGraphicsRootCBV",
+                                       "SetComputeRootDescriptorTable",
+                                       "SetGraphicsRootDescriptorTable",
+                                       "SetComputeRootSRV",
+                                       "SetGraphicsRootSRV",
+                                       "SetComputeRootSignature",
+                                       "SetGraphicsRootSignature",
+                                       "SetComputeRootUAV",
+                                       "SetGraphicsRootUAV",
+                                       "SetDescriptorHeaps",
+                                       "SetPipelineState",
+                                       "SetPipelineStateHandle",
+                                       "SetSamplePositions",
+                                       "BeginDebugMarker",
+                                       "EndDebugMarker",
+                                       "InsertDebugMarker"};
   return command < std::size(kNames) ? kNames[command] : "?";
 }
 
@@ -63,9 +92,9 @@ void CommandCensusReset(CommandCensus& c) {
   std::memset(c.last_root_valid, 0, sizeof(c.last_root_valid));
 }
 
-void CommandCensusRecord(CommandCensus& c, u32 command, const uintmax_t* args,
-                         size_t args_elements, bool is_root, bool compute, u32 root_kind,
-                         u32 root_index, u64 root_value) {
+void CommandCensusRecord(CommandCensus& c, u32 command, const uintmax_t* args, size_t args_elements,
+                         bool is_root, bool compute, u32 root_kind, u32 root_index,
+                         u64 root_value) {
   if (command >= CommandCensus::kTypes) {
     return;
   }
@@ -103,19 +132,24 @@ void CommandCensusMaybeReport(CommandCensus& c) {
     std::tm tm_local;
     localtime_s(&tm_local, &t);
     u64 total = 0;
-    for (u64 n : c.count) total += n;
+    for (u64 n : c.count)
+      total += n;
     std::fprintf(out, "%02d:%02d:%02d draws=%llu executes=%llu commands/draw=%.2f\n",
                  tm_local.tm_hour, tm_local.tm_min, tm_local.tm_sec,
                  static_cast<unsigned long long>(draws),
-                 static_cast<unsigned long long>(c.executes), double(total) / draws);
+                 static_cast<unsigned long long>(c.executes),
+                 static_cast<double>(total) / static_cast<double>(draws));
     std::vector<std::pair<u64, u32>> order;
     for (u32 i = 0; i < CommandCensus::kTypes; ++i) {
-      if (c.count[i]) order.emplace_back(c.count[i], i);
+      if (c.count[i])
+        order.emplace_back(c.count[i], i);
     }
     std::sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first > b.first; });
     for (auto& [n, i] : order) {
       std::fprintf(out, "  %-30s %8.3f/draw  repeated %5.1f%%  %6.1f B avg\n", CommandName(i),
-                   double(n) / draws, 100.0 * c.repeated[i] / n, double(c.bytes[i]) / n);
+                   static_cast<double>(n) / static_cast<double>(draws),
+                   100.0 * static_cast<double>(c.repeated[i]) / static_cast<double>(n),
+                   static_cast<double>(c.bytes[i]) / static_cast<double>(n));
     }
     std::fclose(out);
   }
@@ -192,8 +226,8 @@ void DeferredCommandList::Execute(ID3D12GraphicsCommandList* command_list,
           break;
       }
       CommandCensusRecord(g_command_census, static_cast<u32>(header.command), stream,
-                          header.arguments_size_elements, is_root, compute, root_kind,
-                          root_index, root_value);
+                          header.arguments_size_elements, is_root, compute, root_kind, root_index,
+                          root_value);
     }
     switch (header.command) {
       case Command::kD3DClearDepthStencilView: {

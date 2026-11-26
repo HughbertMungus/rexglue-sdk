@@ -1680,8 +1680,8 @@ REX_EXPORT(__imp__KeSetAffinityThread, rex::kernel::xboxkrnl::KeSetAffinityThrea
 REX_EXPORT(__imp__KeQueryBasePriorityThread, rex::kernel::xboxkrnl::KeQueryBasePriorityThread_entry)
 REX_EXPORT(__imp__KeSetBasePriorityThread, rex::kernel::xboxkrnl::KeSetBasePriorityThread_entry)
 REX_EXPORT(__imp__KeSetDisableBoostThread, rex::kernel::xboxkrnl::KeSetDisableBoostThread_entry)
-// The title calls this often (up to millions of times a second in its job workers): read the PCR through r13 of
-// the calling context instead of looking up the calling thread object.
+// The title calls this often (up to millions of times a second in its job workers): read the PCR
+// through r13 of the calling context instead of looking up the calling thread object.
 REX_HOOK_RAW(__imp__KeGetCurrentProcessType) {
   auto pcr = rex::memory::GuestPtr<rex::kernel::X_KPCR*>(base, static_cast<u32>(ctx.r13.u64));
   if (pcr->prcb_data.dpc_active) {

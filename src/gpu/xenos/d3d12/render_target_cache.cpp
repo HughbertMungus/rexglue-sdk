@@ -11,23 +11,24 @@
 
 #include "thirdparty/dxbc/DXBCChecksum.h"
 
-#include <rex/platform/perf.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
-#include <cstdio>
-#include <share.h>
 #include <format>
 #include <iterator>
-#include <unordered_map>
 #include <memory>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 
+#include <share.h>
+
 #include <rex/assert.h>
+#include <rex/platform/perf.h>
 #include "gpu/xenos/d3d12/command_processor.h"
 #include "gpu/xenos/d3d12/deferred_command_list.h"
 #include "gpu/xenos/d3d12/render_target_cache.h"
@@ -73,10 +74,16 @@ struct RtxCensus {
   std::unordered_map<u32, std::pair<u64, u64>> draws;
   std::unordered_map<u64, RtxStat> pairs;
 };
-RtxCensus g_rtx_census;
+RtxCensus& RtxCensusData() {
+  static RtxCensus census;
+  return census;
+}
 // Render targets drawn through the 4x-as-1x redirect since launch (1x key -> draws), not reset
 // per second, so rare ones (e.g. a cached shadow map cleared once in a while) stay visible.
-std::unordered_map<u32, u64> g_rtx_as1x_seen;
+std::unordered_map<u32, u64>& RtxAs1xSeen() {
+  static std::unordered_map<u32, u64> seen;
+  return seen;
+}
 
 // Transfer memo (gpu.d3d12.rt_transfer_memo): after a transfer between two render targets on a
 // tile range, both hold the same data there until either is written (write versions). Keyed by
@@ -100,7 +107,10 @@ struct RtxMemoValue {
   u64 version_a;
   u64 version_b;
 };
-std::unordered_map<RtxMemoKey, RtxMemoValue, RtxMemoKeyHash> g_rtx_memo;
+std::unordered_map<RtxMemoKey, RtxMemoValue, RtxMemoKeyHash>& RtxMemo() {
+  static std::unordered_map<RtxMemoKey, RtxMemoValue, RtxMemoKeyHash> memo;
+  return memo;
+}
 }  // namespace
 
 namespace shaders {
@@ -1069,29 +1079,29 @@ bool D3D12RenderTargetCache::Update(bool is_rasterization_done,
       RenderTarget* const* used = GetLastUpdateUsedRenderTargets();
       const bool census = command_processor_.GetD3D12Settings().rt_transfer_census.Get();
       if (census && IsLastUpdateMsaa4xAs1x()) {
-        ++g_rtx_census.msaa_4x_as_1x_draws;
+        ++RtxCensusData().msaa_4x_as_1x_draws;
         for (u32 i = 0; i < 1 + xenos::kMaxColorRenderTargets; ++i) {
           if (used[i]) {
-            ++g_rtx_as1x_seen[used[i]->GetKey().key];
+            ++RtxAs1xSeen()[used[i]->GetKey().key];
           }
         }
       }
       if (census && IsLastUpdateMsaa4xAs1xRefused()) {
-        ++g_rtx_census.msaa_4x_as_1x_refused;
+        ++RtxCensusData().msaa_4x_as_1x_refused;
       }
       for (u32 i = 1; i < 1 + xenos::kMaxColorRenderTargets; ++i) {
         if (used[i]) {
           static_cast<D3D12RenderTarget*>(used[i])->MarkWritten();
           if (census) {
-            auto& d = g_rtx_census.draws[used[i]->GetKey().key];
+            auto& d = RtxCensusData().draws[used[i]->GetKey().key];
             ++d.first;
             ++d.second;
           }
         }
       }
       if (used[0]) {
-        bool depth_written = normalized_depth_control.z_enable &&
-                             normalized_depth_control.z_write_enable;
+        bool depth_written =
+            normalized_depth_control.z_enable && normalized_depth_control.z_write_enable;
         if (!depth_written && normalized_depth_control.stencil_enable) {
           const xenos::RegisterFile& regs = GetRegisterFile();
           auto ops_write = [](xenos::StencilOp fail, xenos::StencilOp zpass,
@@ -1117,7 +1127,7 @@ bool D3D12RenderTargetCache::Update(bool is_rasterization_done,
           static_cast<D3D12RenderTarget*>(used[0])->MarkWritten();
         }
         if (census) {
-          auto& d = g_rtx_census.draws[used[0]->GetKey().key];
+          auto& d = RtxCensusData().draws[used[0]->GetKey().key];
           ++d.first;
           d.second += depth_written ? 1 : 0;
         }
@@ -1271,8 +1281,8 @@ bool D3D12RenderTargetCache::InitializeResolveToTexture() {
     REXGPU_ERROR("resolve_to_texture: d3dcompiler_47.dll is not available");
     return false;
   }
-  using D3DCompileFn = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const void*, void*, LPCSTR,
-                                        LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
+  using D3DCompileFn = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const void*, void*, LPCSTR, LPCSTR,
+                                        UINT, UINT, ID3DBlob**, ID3DBlob**);
   auto d3d_compile = reinterpret_cast<D3DCompileFn>(GetProcAddress(compiler, "D3DCompile"));
   if (!d3d_compile) {
     REXGPU_ERROR("resolve_to_texture: D3DCompile is not available");
@@ -1315,7 +1325,8 @@ bool D3D12RenderTargetCache::InitializeResolveToTexture() {
   root_desc.NumStaticSamplers = 0;
   root_desc.pStaticSamplers = nullptr;
   root_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
-  resolve_to_texture_root_signature_ = gpu::d3d12::objects::CreateRootSignature(provider, root_desc);
+  resolve_to_texture_root_signature_ =
+      gpu::d3d12::objects::CreateRootSignature(provider, root_desc);
   if (!resolve_to_texture_root_signature_) {
     REXGPU_ERROR("resolve_to_texture: failed to create the root signature");
     return false;
@@ -1356,12 +1367,10 @@ bool D3D12RenderTargetCache::InitializeResolveToTexture() {
   return true;
 }
 
-void D3D12RenderTargetCache::ResolveToTextureBlit(D3D12RenderTarget& render_target,
-                                                  D3D12TextureCache& texture_cache,
-                                                  const D3D12TextureCache::ResolveToTextureTarget&
-                                                      target,
-                                                  u32 pipeline_index, u32 source_x, u32 source_y,
-                                                  bool swap_rb, u32 flags) {
+void D3D12RenderTargetCache::ResolveToTextureBlit(
+    D3D12RenderTarget& render_target, D3D12TextureCache& texture_cache,
+    const D3D12TextureCache::ResolveToTextureTarget& target, u32 pipeline_index, u32 source_x,
+    u32 source_y, bool swap_rb, u32 flags) {
   static constexpr DXGI_FORMAT kPipelineFormats[4] = {
       DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R32_FLOAT,
       DXGI_FORMAT_R8G8B8A8_UNORM};
@@ -1386,9 +1395,8 @@ void D3D12RenderTargetCache::ResolveToTextureBlit(D3D12RenderTarget& render_targ
   }
   constexpr D3D12_RESOURCE_STATES kSourceState =
       D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-  command_processor_.PushTransitionBarrier(render_target.GetResource(),
-                                           render_target.SetResourceState(kSourceState),
-                                           kSourceState);
+  command_processor_.PushTransitionBarrier(
+      render_target.GetResource(), render_target.SetResourceState(kSourceState), kSourceState);
   command_processor_.SubmitBarriers();
   DeferredCommandList& command_list = command_processor_.GetDeferredCommandList();
   command_list.D3DOMSetRenderTargets(1, &target.rtv, FALSE, nullptr);
@@ -1488,9 +1496,8 @@ void D3D12RenderTargetCache::TryResolveToTexture(const draw_state::ResolveReques
   if (source_x + width > rt_desc.Width || source_y + height > rt_desc.Height) {
     return;
   }
-  const bool swap_rb =
-      (dest.copy_dest_swap != 0) !=
-      command_processor_.GetD3D12Settings().resolve_to_texture_invert_swap.Get();
+  const bool swap_rb = (dest.copy_dest_swap != 0) !=
+                       command_processor_.GetD3D12Settings().resolve_to_texture_invert_swap.Get();
   for (u32 i = 0; i < output_count; ++i) {
     D3D12TextureCache::ResolveToTextureTarget target;
     if (!texture_cache.PrepareResolveToTexture(
@@ -1502,8 +1509,8 @@ void D3D12RenderTargetCache::TryResolveToTexture(const draw_state::ResolveReques
     if (!InitializeResolveToTexture()) {
       return;
     }
-    ResolveToTextureBlit(render_target, texture_cache, target, outputs[i].pipeline_index,
-                         source_x, source_y, !depth && swap_rb, outputs[i].flags);
+    ResolveToTextureBlit(render_target, texture_cache, target, outputs[i].pipeline_index, source_x,
+                         source_y, !depth && swap_rb, outputs[i].flags);
   }
 }
 
@@ -1520,7 +1527,7 @@ void D3D12RenderTargetCache::ResolveCensusRecord(const draw_state::ResolveReques
   const draw_state::ResolveEDRAMLayout& src =
       depth ? resolve_info.depth_edram_info : resolve_info.color_edram_info;
   const xenos::reg::RB_COPY_DEST_INFO& dest = resolve_info.copy_dest_info;
-  static const char* kMsaa[] = {"1x", "2x", "4x", "?"};
+  static constexpr const char* kMsaa[] = {"1x", "2x", "4x", "?"};
   std::string text = std::format(
       "dest 0x{:08X} {}x{} | src {} fmt {} {} pitch {}t base {}t | dest fmt {} num {} endian {} "
       "exp_bias {} swap {} array {} sample {} | extent 0x{:08X}+{}",
@@ -1545,6 +1552,7 @@ void D3D12RenderTargetCache::ResolveCensusRecord(const draw_state::ResolveReques
   }
   double secs = static_cast<double>(now - window_start);
   std::vector<const Entry*> sorted;
+  sorted.reserve(entries.size());
   for (const auto& [k, v] : entries) {
     sorted.push_back(&v);
   }
@@ -1555,9 +1563,11 @@ void D3D12RenderTargetCache::ResolveCensusRecord(const draw_state::ResolveReques
     std::tm tm_local;
     localtime_s(&tm_local, &now);
     std::fprintf(out, "%02d:%02d:%02d %.0fs resolves/s=%.1f distinct=%zu\n", tm_local.tm_hour,
-                 tm_local.tm_min, tm_local.tm_sec, secs, total / secs, entries.size());
+                 tm_local.tm_min, tm_local.tm_sec, secs, static_cast<double>(total) / secs,
+                 entries.size());
     for (size_t i = 0; i < sorted.size() && i < 24; ++i) {
-      std::fprintf(out, "  %6.1f/s %s\n", sorted[i]->count / secs, sorted[i]->text.c_str());
+      std::fprintf(out, "  %6.1f/s %s\n", static_cast<double>(sorted[i]->count) / secs,
+                   sorted[i]->text.c_str());
     }
     std::fclose(out);
   }
@@ -1569,7 +1579,7 @@ void D3D12RenderTargetCache::ResolveCensusRecord(const draw_state::ResolveReques
 bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory& shared_memory,
                                      D3D12TextureCache& texture_cache, u32& written_address_out,
                                      u32& written_length_out) {
-  GpuProfScope gpu_prof_scope(command_processor_.gpu_prof(), GpuProf::kResolve);
+  GpuProfScope gpu_prof_scope(command_processor_.GetGpuProf(), GpuProf::kResolve);
   written_address_out = 0;
   written_length_out = 0;
 
@@ -3813,7 +3823,6 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
   return pipelines;
 }
 
-
 bool D3D12RenderTargetCache::IsMsaa4xAs1xEnabled() const {
   return path_ == Path::kHostRenderTargets &&
          command_processor_.GetD3D12Settings().msaa_4x_alias_as_1x.Get();
@@ -3821,7 +3830,7 @@ bool D3D12RenderTargetCache::IsMsaa4xAs1xEnabled() const {
 
 void D3D12RenderTargetCache::RtxCensusWrite(u64 frames) {
   // d|c, width in pixels x MSAA samples, @ EDRAM base tile, format.
-  auto RtxKeyText = [](u32 key_value) {
+  auto rtx_key_text = [](u32 key_value) {
     RenderTargetKey key;
     key.key = key_value;
     return std::format("{}{}x{}@{}t:{}", key.is_depth ? "d" : "c", key.GetWidth(),
@@ -3829,13 +3838,14 @@ void D3D12RenderTargetCache::RtxCensusWrite(u64 frames) {
                        static_cast<u32>(key.base_tiles), key.GetFormatName());
   };
   static std::FILE* out = nullptr;
-  RtxCensus& c = g_rtx_census;
+  RtxCensus& c = RtxCensusData();
   if (frames && (c.calls || c.clears)) {
     if (!out) {
       out = _fsopen("mp_rtx.txt", "a", _SH_DENYNO);  // readable while the game runs
     }
     if (out) {
       const double fr = static_cast<double>(frames);
+      auto per_frame = [fr](u64 value) { return static_cast<double>(value) / fr; };
       u64 total_n = 0, total_px = 0;
       for (const RtxStat& s : c.kinds) {
         total_n += s.count;
@@ -3848,23 +3858,26 @@ void D3D12RenderTargetCache::RtxCensusWrite(u64 frames) {
                    "%02d:%02d:%02d frames=%llu per_frame: calls=%.1f clears=%.1f transfers=%.1f "
                    "kpx=%.1f tiles=%.0f as1x=%.1f as1x_refused=%.1f |",
                    tm_local.tm_hour, tm_local.tm_min, tm_local.tm_sec,
-                   static_cast<unsigned long long>(frames), c.calls / fr, c.clears / fr,
-                   total_n / fr, total_px / fr / 1000.0, c.tiles / fr,
-                   c.msaa_4x_as_1x_draws / fr, c.msaa_4x_as_1x_refused / fr);
-      static const char* kMs[4] = {"1", "2", "4", "?"};
+                   static_cast<unsigned long long>(frames), per_frame(c.calls), per_frame(c.clears),
+                   per_frame(total_n), per_frame(total_px) / 1000.0, per_frame(c.tiles),
+                   per_frame(c.msaa_4x_as_1x_draws), per_frame(c.msaa_4x_as_1x_refused));
+      static constexpr const char* kMs[4] = {"1", "2", "4", "?"};
       for (u32 k = 0; k < 128; ++k) {
-        if (!c.kinds[k].count) continue;
+        if (!c.kinds[k].count)
+          continue;
         std::fprintf(out, " %s%s>%s%s%s:%.1f/%.0fk", (k & 1) ? "d" : "c", kMs[(k >> 3) & 3],
                      (k & 2) ? "d" : "c", kMs[(k >> 5) & 3], (k & 4) ? "+hd" : "",
-                     c.kinds[k].count / fr, c.kinds[k].pixels / fr / 1000.0);
+                     per_frame(c.kinds[k].count), per_frame(c.kinds[k].pixels) / 1000.0);
       }
       std::fprintf(out, " | memo_miss(none/src/dst/both)=%.1f/%.1f/%.1f/%.1f memo_same:",
-                   c.memo_why[0] / fr, c.memo_why[1] / fr, c.memo_why[2] / fr, c.memo_why[3] / fr);
+                   per_frame(c.memo_why[0]), per_frame(c.memo_why[1]), per_frame(c.memo_why[2]),
+                   per_frame(c.memo_why[3]));
       for (u32 k = 0; k < 128; ++k) {
-        if (!c.memo_kinds[k].count) continue;
+        if (!c.memo_kinds[k].count)
+          continue;
         std::fprintf(out, " %s%s>%s%s%s:%.1f/%.0fk", (k & 1) ? "d" : "c", kMs[(k >> 3) & 3],
                      (k & 2) ? "d" : "c", kMs[(k >> 5) & 3], (k & 4) ? "+hd" : "",
-                     c.memo_kinds[k].count / fr, c.memo_kinds[k].pixels / fr / 1000.0);
+                     per_frame(c.memo_kinds[k].count), per_frame(c.memo_kinds[k].pixels) / 1000.0);
       }
       std::vector<std::pair<u64, RtxStat>> pairs(c.pairs.begin(), c.pairs.end());
       std::sort(pairs.begin(), pairs.end(),
@@ -3873,20 +3886,21 @@ void D3D12RenderTargetCache::RtxCensusWrite(u64 frames) {
       for (size_t i = 0; i < pairs.size() && i < 12; ++i) {
         const u32 src = static_cast<u32>(pairs[i].first >> 32);
         const u32 dst = static_cast<u32>(pairs[i].first);
-        std::fprintf(out, " %s>%s:%.1f/%.0fk", RtxKeyText(src).c_str(), RtxKeyText(dst).c_str(),
-                     pairs[i].second.count / fr, pairs[i].second.pixels / fr / 1000.0);
+        std::fprintf(out, " %s>%s:%.1f/%.0fk", rtx_key_text(src).c_str(), rtx_key_text(dst).c_str(),
+                     per_frame(pairs[i].second.count), per_frame(pairs[i].second.pixels) / 1000.0);
       }
       std::vector<std::pair<u32, std::pair<u64, u64>>> draws(c.draws.begin(), c.draws.end());
       std::sort(draws.begin(), draws.end(),
                 [](const auto& a, const auto& b) { return a.second.first > b.second.first; });
       std::fprintf(out, " | as1x_seen(total):");
-      for (const auto& [key, count] : g_rtx_as1x_seen) {
-        std::fprintf(out, " %s:%llu", RtxKeyText(key).c_str(), static_cast<unsigned long long>(count));
+      for (const auto& [key, count] : RtxAs1xSeen()) {
+        std::fprintf(out, " %s:%llu", rtx_key_text(key).c_str(),
+                     static_cast<unsigned long long>(count));
       }
       std::fprintf(out, " | draws(bound/writing):");
       for (size_t i = 0; i < draws.size() && i < 16; ++i) {
-        std::fprintf(out, " %s:%.1f/%.1f", RtxKeyText(draws[i].first).c_str(),
-                     draws[i].second.first / fr, draws[i].second.second / fr);
+        std::fprintf(out, " %s:%.1f/%.1f", rtx_key_text(draws[i].first).c_str(),
+                     per_frame(draws[i].second.first), per_frame(draws[i].second.second));
       }
       std::fprintf(out, "\n");
       std::fflush(out);
@@ -3900,7 +3914,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
     const std::vector<Transfer>* render_target_transfers,
     const u64* render_target_resolve_clear_values,
     const Transfer::Rectangle* resolve_clear_rectangle) {
-  GpuProfScope gpu_prof_scope(command_processor_.gpu_prof(), GpuProf::kRtTransfer);
+  GpuProfScope gpu_prof_scope(command_processor_.GetGpuProf(), GpuProf::kRtTransfer);
   REX_ASSERT(GetPath() == Path::kHostRenderTargets);
   std::unique_lock<std::mutex> replay_lock;
   {
@@ -3926,7 +3940,8 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
   if (command_processor_.GetD3D12Settings().rt_transfer_census.Get()) {
     bool any = false;
     for (u32 i = 0; i < render_target_count && render_target_transfers; ++i) {
-      if (!render_targets[i]) continue;
+      if (!render_targets[i])
+        continue;
       const RenderTargetKey dk = render_targets[i]->GetKey();
       for (const Transfer& t : render_target_transfers[i]) {
         any = true;
@@ -3936,24 +3951,26 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
                          (static_cast<u32>(sk.msaa_samples) << 3) |
                          (static_cast<u32>(dk.msaa_samples) << 5);
         Transfer::Rectangle rects[Transfer::kMaxRectanglesWithCutout];
-        const u32 rc = t.GetRectangles(dk.base_tiles, dk.GetPitchTiles(), dk.msaa_samples,
-                                       dk.Is64bpp(), rects,
-                                       resolve_clear_needed ? resolve_clear_rectangle : nullptr);
+        const u32 rc =
+            t.GetRectangles(dk.base_tiles, dk.GetPitchTiles(), dk.msaa_samples, dk.Is64bpp(), rects,
+                            resolve_clear_needed ? resolve_clear_rectangle : nullptr);
         u64 px = 0;
         for (u32 k = 0; k < rc; ++k) {
           px += static_cast<u64>(rects[k].width_pixels) * rects[k].height_pixels;
         }
-        RtxStat& ks = g_rtx_census.kinds[kind & 127];
+        RtxStat& ks = RtxCensusData().kinds[kind & 127];
         ++ks.count;
         ks.pixels += px;
-        RtxStat& ps = g_rtx_census.pairs[(static_cast<u64>(sk.key) << 32) | dk.key];
+        RtxStat& ps = RtxCensusData().pairs[(static_cast<u64>(sk.key) << 32) | dk.key];
         ++ps.count;
         ps.pixels += px;
-        g_rtx_census.tiles += t.end_tiles - t.start_tiles;
+        RtxCensusData().tiles += t.end_tiles - t.start_tiles;
       }
     }
-    if (any) ++g_rtx_census.calls;
-    if (resolve_clear_needed) ++g_rtx_census.clears;
+    if (any)
+      ++RtxCensusData().calls;
+    if (resolve_clear_needed)
+      ++RtxCensusData().clears;
   }
   // Transfer memo: drop transfers between two targets that already hold the same data on the
   // range, then record the remaining ones. Every transfer into a target and every clear changes
@@ -3971,13 +3988,14 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
     if (memo_track && !resolve_clear_needed) {
       for (u32 i = 0; i < render_target_count; ++i) {
         auto* dst = static_cast<D3D12RenderTarget*>(render_targets[i]);
-        if (!dst) continue;
+        if (!dst)
+          continue;
         for (const Transfer& t : render_target_transfers[i]) {
           bool same = false;
           if (!t.host_depth_source) {
             auto* src = static_cast<D3D12RenderTarget*>(t.source);
-            auto it = g_rtx_memo.find(memo_key(src, dst, t));
-            if (it != g_rtx_memo.end()) {
+            auto it = RtxMemo().find(memo_key(src, dst, t));
+            if (it != RtxMemo().end()) {
               const bool src_first = static_cast<const void*>(src) < static_cast<const void*>(dst);
               const u64 vs = src_first ? it->second.version_a : it->second.version_b;
               const u64 vd = src_first ? it->second.version_b : it->second.version_a;
@@ -3985,10 +4003,10 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
               const bool dst_changed = vd != dst->GetWriteVersion();
               same = !src_changed && !dst_changed;
               if (!same) {
-                ++g_rtx_census.memo_why[(src_changed ? 1 : 0) + (dst_changed ? 2 : 0)];
+                ++RtxCensusData().memo_why[(src_changed ? 1 : 0) + (dst_changed ? 2 : 0)];
               }
             } else {
-              ++g_rtx_census.memo_why[0];
+              ++RtxCensusData().memo_why[0];
             }
           }
           if (same) {
@@ -3997,10 +4015,10 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
             const u32 kind = static_cast<u32>(sk.is_depth) | (static_cast<u32>(dk.is_depth) << 1) |
                              (static_cast<u32>(sk.msaa_samples) << 3) |
                              (static_cast<u32>(dk.msaa_samples) << 5);
-            RtxStat& ms = g_rtx_census.memo_kinds[kind & 127];
+            RtxStat& ms = RtxCensusData().memo_kinds[kind & 127];
             ++ms.count;
-            ms.pixels += static_cast<u64>(t.end_tiles - t.start_tiles) * xenos::kEDRAMTileWidthSamples *
-                         xenos::kEDRAMTileHeightSamples;
+            ms.pixels += static_cast<u64>(t.end_tiles - t.start_tiles) *
+                         xenos::kEDRAMTileWidthSamples * xenos::kEDRAMTileHeightSamples;
             if (memo_skip) {
               any_skipped = true;
               continue;
@@ -4013,12 +4031,13 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
         render_target_transfers = memo_kept;
       }
     }
-    if (g_rtx_memo.size() > 8192) {
-      g_rtx_memo.clear();
+    if (RtxMemo().size() > 8192) {
+      RtxMemo().clear();
     }
     for (u32 i = 0; i < render_target_count; ++i) {
       auto* dst = static_cast<D3D12RenderTarget*>(render_targets[i]);
-      if (!dst) continue;
+      if (!dst)
+        continue;
       for (const Transfer& t : render_target_transfers[i]) {
         dst->MarkWritten();
         if (memo_track && !t.host_depth_source && !resolve_clear_needed) {
@@ -4026,7 +4045,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
           const bool src_first = static_cast<const void*>(src) < static_cast<const void*>(dst);
           const u64 vs = src->GetWriteVersion();
           const u64 vd = dst->GetWriteVersion();
-          g_rtx_memo[memo_key(src, dst, t)] =
+          RtxMemo()[memo_key(src, dst, t)] =
               src_first ? RtxMemoValue{vs, vd} : RtxMemoValue{vd, vs};
         }
       }
@@ -5494,7 +5513,7 @@ bool D3D12RenderTargetCache::TryResolveCopyDirectly(const draw_state::ResolveReq
 
 bool D3D12RenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_length_used,
                                                u32 dump_rows, u32 dump_pitch) {
-  GpuProfScope gpu_prof_scope(command_processor_.gpu_prof(), GpuProf::kResolveDump);
+  GpuProfScope gpu_prof_scope(command_processor_.GetGpuProf(), GpuProf::kResolveDump);
   REX_ASSERT(GetPath() == Path::kHostRenderTargets);
 
   GetResolveCopyRectanglesToDump(dump_base, dump_row_length_used, dump_rows, dump_pitch,

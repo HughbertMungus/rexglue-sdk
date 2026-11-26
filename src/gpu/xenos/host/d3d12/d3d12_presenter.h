@@ -83,7 +83,8 @@ class D3D12Presenter final : public Presenter {
   void NoteGuestOutputQueued(UINT64 value) {
     {
       std::lock_guard<std::mutex> lock(guest_output_queued_mutex_);
-      if (value > guest_output_queued_) guest_output_queued_ = value;
+      if (value > guest_output_queued_)
+        guest_output_queued_ = value;
     }
     guest_output_queued_cv_.notify_all();
   }

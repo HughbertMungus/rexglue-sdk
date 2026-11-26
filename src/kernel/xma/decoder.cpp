@@ -30,7 +30,7 @@
 extern "C" {
 #include "libavutil/log.h"
 // The allocation cache in the generated libavutil/mem.c (thirdparty/ffmpeg-overlay).
-void rex_ffmpeg_alloc_cache_enable(int enabled);
+void RexFfmpegAllocCacheEnable(int enabled);
 }  // extern "C"
 
 namespace rex::kernel {
@@ -317,7 +317,7 @@ void XMADecoder::WriteRegister(u32 addr, u32 value) {
         context.Enable();
       }
     }
-    rex_ffmpeg_alloc_cache_enable(GetRuntimeSettings().ffmpeg_alloc_cache.Get() ? 1 : 0);
+    RexFfmpegAllocCacheEnable(GetRuntimeSettings().ffmpeg_alloc_cache.Get() ? 1 : 0);
     const u32 pool_threads = GetRuntimeSettings().xma_decode_threads.Get();
     if (pool_threads > 0) {
       // Hand the decode to the pool, so the guest thread returns at once; a stun grenade's audio

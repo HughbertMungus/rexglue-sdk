@@ -336,12 +336,12 @@ bool D3D12Provider::Initialize(i32 adapter_index_wanted) {
             }
             u64 n = ++seen[static_cast<int>(message->ID)];
             if (n <= 8 || (n & (n - 1)) == 0) {
-              REXGPU_WARN("D3D12 debug layer [sev {} id {} x{}]: {}",
-                          static_cast<int>(message->Severity), static_cast<int>(message->ID), n,
-                          std::string_view(message->pDescription,
-                                           message->DescriptionByteLength
-                                               ? message->DescriptionByteLength - 1
-                                               : 0));
+              REXGPU_WARN(
+                  "D3D12 debug layer [sev {} id {} x{}]: {}", static_cast<int>(message->Severity),
+                  static_cast<int>(message->ID), n,
+                  std::string_view(message->pDescription, message->DescriptionByteLength
+                                                              ? message->DescriptionByteLength - 1
+                                                              : 0));
             }
           }
           d3d12_info_queue->ClearStoredMessages();

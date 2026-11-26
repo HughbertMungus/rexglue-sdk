@@ -736,8 +736,7 @@ void D3D12TextureCache::RequestTextures(u32 used_texture_mask) {
   }
 }
 
-void D3D12TextureCache::CheckBoundTextureLoaded(const Texture& texture,
-                                                u32 fetch_constant_index) {
+void D3D12TextureCache::CheckBoundTextureLoaded(const Texture& texture, u32 fetch_constant_index) {
   const TextureKey& key = texture.GetKey();
   if (key.base_page != 0 &&
       static_cast<const D3D12Texture&>(texture).GetBaseLoadGeneration() == 0) {
@@ -1508,9 +1507,8 @@ std::unique_ptr<TextureCache::Texture> D3D12TextureCache::CreateTexture(TextureK
       (key.format == xenos::TextureFormat::k_8_8_8_8 ||
        key.format == xenos::TextureFormat::k_2_10_10_10 ||
        key.format == xenos::TextureFormat::k_24_8_FLOAT) &&
-      key.mip_max_level == 0 && key.tiled &&
-      !key.scaled_resolve && key.dimension == xenos::DataDimension::k2DOrStacked &&
-      key.GetDepthOrArraySize() == 1 &&
+      key.mip_max_level == 0 && key.tiled && !key.scaled_resolve &&
+      key.dimension == xenos::DataDimension::k2DOrStacked && key.GetDepthOrArraySize() == 1 &&
       WasRangeRecentlyResolved(key.base_page << 12, key.GetWidth() * key.GetHeight() * 4)) {
     desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
   }
@@ -1593,13 +1591,12 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture, 
                                                               bool load_mips) {
   // Loads of data a resolve just wrote (render to texture) are timed separately (gp_texr).
   const bool resolved_source =
-      (load_base && WasRangeRecentlyResolved(texture.GetKey().base_page << 12,
-                                             texture.GetGuestBaseSize())) ||
-      (load_mips && WasRangeRecentlyResolved(texture.GetKey().mip_page << 12,
-                                             texture.GetGuestMipsSize()));
-  GpuProfScope gpu_prof_scope(command_processor_.gpu_prof(), resolved_source
-                                                                 ? GpuProf::kTexLoadResolved
-                                                                 : GpuProf::kTexLoad);
+      (load_base &&
+       WasRangeRecentlyResolved(texture.GetKey().base_page << 12, texture.GetGuestBaseSize())) ||
+      (load_mips &&
+       WasRangeRecentlyResolved(texture.GetKey().mip_page << 12, texture.GetGuestMipsSize()));
+  GpuProfScope gpu_prof_scope(command_processor_.GetGpuProf(),
+                              resolved_source ? GpuProf::kTexLoadResolved : GpuProf::kTexLoad);
   command_processor_.GuardAsyncReplay(16);
   auto replay_lock = command_processor_.LockAsyncReplay(16);
   D3D12Texture& d3d12_texture = static_cast<D3D12Texture&>(texture);
@@ -1948,7 +1945,8 @@ void D3D12TextureCache::TextureLoadCensusRecord(const Texture& texture, bool loa
   static auto window_start = std::chrono::steady_clock::now();
 
   const TextureKey& key = texture.GetKey();
-  u64 bytes = (load_base ? texture.GetGuestBaseSize() : 0) + (load_mips ? texture.GetGuestMipsSize() : 0);
+  u64 bytes =
+      (load_base ? texture.GetGuestBaseSize() : 0) + (load_mips ? texture.GetGuestMipsSize() : 0);
   Entry& e = entries[&texture];
   if (e.text.empty()) {
     e.text = std::format("{}x{}x{} {} {}{}base 0x{:08X} mips 0x{:08X} lv{}", key.GetWidth(),
@@ -1973,24 +1971,30 @@ void D3D12TextureCache::TextureLoadCensusRecord(const Texture& texture, bool loa
   }
   std::vector<const Entry*> sorted;
   sorted.reserve(entries.size());
+  // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order): sorted by bytes below
   for (const auto& [ptr, entry] : entries) {
     sorted.push_back(&entry);
   }
-  std::sort(sorted.begin(), sorted.end(),
-            [](const Entry* a, const Entry* b) { return a->bytes > b->bytes; });
+  std::sort(sorted.begin(), sorted.end(), [](const Entry* a, const Entry* b) {
+    return a->bytes != b->bytes ? a->bytes > b->bytes : a->text < b->text;
+  });
   std::FILE* out = nullptr;
   if (fopen_s(&out, "mp_texload.txt", "a") == 0 && out) {
     std::time_t t = std::time(nullptr);
     std::tm tm_local;
     localtime_s(&tm_local, &t);
     std::fprintf(out, "%02d:%02d:%02d %.1fs loads/s=%.1f KB/s=%.1f textures=%zu\n",
-                 tm_local.tm_hour, tm_local.tm_min, tm_local.tm_sec, secs, total_loads / secs,
-                 total_bytes / 1024.0 / secs, entries.size());
+                 tm_local.tm_hour, tm_local.tm_min, tm_local.tm_sec, secs,
+                 static_cast<double>(total_loads) / secs,
+                 static_cast<double>(total_bytes) / 1024.0 / secs, entries.size());
     for (size_t i = 0; i < sorted.size() && i < 12; ++i) {
       std::fprintf(out, "  %5.1f%% loads/s=%.1f resolved/s=%.1f KB/s=%.1f %s\n",
-                   total_bytes ? 100.0 * sorted[i]->bytes / total_bytes : 0.0, sorted[i]->loads / secs,
-                   sorted[i]->resolved / secs, sorted[i]->bytes / 1024.0 / secs,
-                   sorted[i]->text.c_str());
+                   total_bytes ? 100.0 * static_cast<double>(sorted[i]->bytes) /
+                                     static_cast<double>(total_bytes)
+                               : 0.0,
+                   static_cast<double>(sorted[i]->loads) / secs,
+                   static_cast<double>(sorted[i]->resolved) / secs,
+                   static_cast<double>(sorted[i]->bytes) / 1024.0 / secs, sorted[i]->text.c_str());
     }
     std::fclose(out);
   }
@@ -2350,10 +2354,10 @@ bool D3D12TextureCache::PrepareResolveToTexture(u32 base_address, u32 width, u32
   D3D12Texture* match = nullptr;
   for (Texture* candidate : candidates) {
     const TextureKey& key = candidate->GetKey();
-    if (key.format == texture_format &&
-        key.dimension == xenos::DataDimension::k2DOrStacked && key.GetDepthOrArraySize() == 1 &&
-        key.mip_max_level == 0 && key.tiled && !key.scaled_resolve && !key.signed_separate &&
-        key.GetWidth() == width && key.GetHeight() == height && key.pitch == pitch_div_32 &&
+    if (key.format == texture_format && key.dimension == xenos::DataDimension::k2DOrStacked &&
+        key.GetDepthOrArraySize() == 1 && key.mip_max_level == 0 && key.tiled &&
+        !key.scaled_resolve && !key.signed_separate && key.GetWidth() == width &&
+        key.GetHeight() == height && key.pitch == pitch_div_32 &&
         static_cast<u32>(key.endianness) == static_cast<u32>(endian)) {
       match = static_cast<D3D12Texture*>(candidate);
       break;
@@ -2499,8 +2503,8 @@ void D3D12TextureCache::ResolveToTextureVerifyTick() {
         REXGPU_WARN(
             "resolve_to_texture verify {}x{} base 0x{:08X}: {} of {} texels differ ({} with "
             "red/blue swapped), {} non-black; first at {},{} loaded {:08X} direct {:08X}",
-            it->width, it->height, it->base_address, bad, u64{it->width} * it->height,
-            bad_swapped, nonzero, first_x, first_y, first_loaded, first_shadow);
+            it->width, it->height, it->base_address, bad, u64{it->width} * it->height, bad_swapped,
+            nonzero, first_x, first_y, first_loaded, first_shadow);
       }
     }
     it = resolve_compares_.erase(it);
@@ -2546,10 +2550,9 @@ void D3D12TextureCache::ResolveToTextureVerifyTick() {
     gpu::d3d12::objects::FillBufferResourceDesc(buffer_desc, offset_shadow * 2,
                                                 D3D12_RESOURCE_FLAG_NONE);
     ResolveCompare compare;
-    if (FAILED(device->CreateCommittedResource(&gpu::d3d12::objects::kHeapPropertiesReadback,
-                                               D3D12_HEAP_FLAG_NONE, &buffer_desc,
-                                               D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                               IID_PPV_ARGS(&compare.readback)))) {
+    if (FAILED(device->CreateCommittedResource(
+            &gpu::d3d12::objects::kHeapPropertiesReadback, D3D12_HEAP_FLAG_NONE, &buffer_desc,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&compare.readback)))) {
       return;
     }
     command_processor_.PushTransitionBarrier(

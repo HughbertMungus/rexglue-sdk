@@ -14,13 +14,13 @@
 #include <chrono>
 #include <cinttypes>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string_view>
 
 #include <format>
-#include <cstdio>
-#include <cstdlib>
-#include <ctime>
 
 #include <rex/bit.h>
 #include <rex/platform/perf.h>
@@ -43,7 +43,6 @@
 #include <rex/utility.h>
 #include <rex/platform/sync.h>
 
-
 namespace {
 
 // REX_FPS_LOG=1 appends one line per second to mp_fps.txt in the working folder: the guest swaps
@@ -56,11 +55,11 @@ namespace {
 // `tags` is called only when a line is written (once a second): it may reset per-second counters.
 template <typename TagsFn>
 void FpsLogTick(const TagsFn& tags) {
-  static const bool enabled = [] {
+  static const bool kEnabled = [] {
     const char* value = std::getenv("REX_FPS_LOG");
     return value != nullptr && value[0] == '1';
   }();
-  if (!enabled) {
+  if (!kEnabled) {
     return;
   }
   static std::FILE* file = std::fopen("mp_fps.txt", "a");

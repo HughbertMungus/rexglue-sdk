@@ -594,8 +594,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
   // into the 1x target at twice the resolution instead (the implementation scales the viewport and
   // uses a 1x pipeline) - no transfer into the 4x target and none back.
   last_update_msaa_4x_as_1x_ = false;
-  if (!interlock_barrier_only && msaa_samples == xenos::MSAASamples::k4X &&
-      IsMsaa4xAs1xEnabled()) {
+  if (!interlock_barrier_only && msaa_samples == xenos::MSAASamples::k4X && IsMsaa4xAs1xEnabled()) {
     bool redirect = edram_bases_sorted_count != 0;
     bool any_transfer_avoided = false;
     for (u32 i = 0; redirect && i < edram_bases_sorted_count; ++i) {
@@ -650,13 +649,13 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
   // Transfers are assumed to succeed from here on, even if the implementation fails them.
 
   {
-  REXGPU_RT_ZONE(rexgpu_rt_ownership, "rt_ownership");
-  for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
-    const std::pair<u32, u32>& rt_base_index = edram_bases_sorted[i];
-    u32 rt_bit_index = rt_base_index.second;
-    ChangeOwnership(rt_keys[rt_bit_index], 0, rt_lengths_tiles[i],
-                    interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index]);
-  }
+    REXGPU_RT_ZONE(rexgpu_rt_ownership, "rt_ownership");
+    for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
+      const std::pair<u32, u32>& rt_base_index = edram_bases_sorted[i];
+      u32 rt_bit_index = rt_base_index.second;
+      ChangeOwnership(rt_keys[rt_bit_index], 0, rt_lengths_tiles[i],
+                      interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index]);
+    }
   }
 
   if (interlock_barrier_only) {
@@ -722,10 +721,10 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
       mismatch |= !transfers.empty();
     }
     if (mismatch && update_fast_mismatches_++ < 16) {
-      REXGPU_WARN("Render target update fast path disagrees with the full update (pitch {} "
-                  "msaa {} rts {:X})",
-                  pitch_tiles_at_32bpp, static_cast<u32>(msaa_samples),
-                  depth_and_color_rts_used_bits);
+      REXGPU_WARN(
+          "Render target update fast path disagrees with the full update (pitch {} "
+          "msaa {} rts {:X})",
+          pitch_tiles_at_32bpp, static_cast<u32>(msaa_samples), depth_and_color_rts_used_bits);
     }
   }
   if (fast_path_eligible) {

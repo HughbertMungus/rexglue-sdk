@@ -355,7 +355,7 @@ class SmallRangeVector {
       use_heap_ = true;
     }
   }
-  void emplace_back(u32 first, u32 second) {
+  void EmplaceBack(u32 first, u32 second) {
     if (use_heap_) {
       heap_.emplace_back(first, second);
     } else {
@@ -368,7 +368,7 @@ class SmallRangeVector {
   std::pair<u32, u32>* end() { return begin() + size(); }
   std::pair<u32, u32>* data() { return begin(); }
   std::pair<u32, u32>& operator[](size_t i) { return begin()[i]; }
-  void resize(size_t n) {
+  void Resize(size_t n) {
     if (use_heap_) {
       heap_.resize(n);
     } else {
@@ -444,7 +444,7 @@ bool SharedMemory::RequestRanges(const std::pair<u32, u32>* ranges, size_t count
     if (start > kBufferSize || (kBufferSize - start) < length) {
       return false;
     }
-    merged_ranges.emplace_back(start, length);
+    merged_ranges.EmplaceBack(start, length);
   }
   if (merged_ranges.empty()) {
     return true;
@@ -472,7 +472,7 @@ bool SharedMemory::RequestRanges(const std::pair<u32, u32>* ranges, size_t count
       merged_ranges[++merged_write] = range_current;
     }
   }
-  merged_ranges.resize(merged_write + 1);
+  merged_ranges.Resize(merged_write + 1);
 
   for (const std::pair<u32, u32>& range : merged_ranges) {
     if (!AllocateHostGPUMemory(range.first, range.second)) {

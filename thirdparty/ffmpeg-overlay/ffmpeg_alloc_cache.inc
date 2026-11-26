@@ -10,7 +10,7 @@
  *
  * Every block carries a 64 byte header (class, capacity, magic), which keeps FFmpeg's alignment,
  * so blocks can always be told apart. runtime.ffmpeg_alloc_cache switches only the reuse of freed
- * blocks (rex_ffmpeg_alloc_cache_enable), so it can change while blocks are live.
+ * blocks (RexFfmpegAllocCacheEnable), so it can change while blocks are live.
  */
 #if defined(_WIN32) && HAVE_ALIGNED_MALLOC
 #define WIN32_LEAN_AND_MEAN
@@ -27,7 +27,7 @@ static void *ffc_stack[FFC_CLASSES][FFC_DEPTH];
 static int ffc_top[FFC_CLASSES];
 static volatile long ffc_enabled = 0;
 
-void rex_ffmpeg_alloc_cache_enable(int enabled)
+void RexFfmpegAllocCacheEnable(int enabled)
 {
     InterlockedExchange(&ffc_enabled, enabled ? 1 : 0);
 }
@@ -105,7 +105,7 @@ static void *ffc_realloc(void *ptr, size_t size)
 }
 #define FFC_ENABLED 1
 #else
-void rex_ffmpeg_alloc_cache_enable(int enabled)
+void RexFfmpegAllocCacheEnable(int enabled)
 {
     (void)enabled;
 }

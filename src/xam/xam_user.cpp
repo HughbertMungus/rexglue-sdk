@@ -162,8 +162,8 @@ u32 XamUserGetGamerTag_entry(u32 user_index, MappedWString buffer, u32 buffer_le
   }
 
   auto& user_profile = CurrentXAM().GetUserProfile();
-  auto user_name = rex::string::ToUTF16(user_index ? ExtraUserName(user_index)
-                                                   : user_profile.GetName());
+  auto user_name =
+      rex::string::ToUTF16(user_index ? ExtraUserName(user_index) : user_profile.GetName());
   rex::string::CopyAndSwapTruncating(buffer, user_name, std::min(buffer_len, static_cast<u32>(16)));
   return kernel::X_E_SUCCESS;
 }
@@ -247,8 +247,8 @@ u32 XamUserReadProfileSettingsEx([[maybe_unused]] u32 title_id, u32 user_index, 
     const u64 xuid = by_xuid ? static_cast<u64>(xuids[x]) : 0;
     bool own_profile = !by_xuid || xuid == user_profile.GetXUID();
     for (u32 extra = 1; !own_profile && extra < 4; ++extra) {
-      own_profile = IsExtraSignedInUser(extra) &&
-                    xuid == LocalUserXuid(user_profile.GetXUID(), extra);
+      own_profile =
+          IsExtraSignedInUser(extra) && xuid == LocalUserXuid(user_profile.GetXUID(), extra);
     }
     for (u32 n = 0; n < setting_count; ++n) {
       u32 setting_id = setting_ids[n];

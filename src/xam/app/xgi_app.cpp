@@ -150,7 +150,7 @@ kernel::X_HRESULT XGIApp::DispatchMessageSync(u32 message, u32 buffer_ptr, u32 b
       // overwriting it made the client send its session traffic to itself.
       constexpr u32 kSessionCreateHost = 0x1;
       if (session_info_ptr && (flags & kSessionCreateHost)) {
-        struct XNADDR_GUEST {
+        struct GuestXnAddr {
           be_u32 ina;
           be_u32 ina_online;
           be_u16 port_online;
@@ -158,13 +158,13 @@ kernel::X_HRESULT XGIApp::DispatchMessageSync(u32 message, u32 buffer_ptr, u32 b
           u8 ab_online[20];
         };
         // XNKID at 0x00, the host XNADDR at 0x08, XNKEY at 0x2C (unaligned, so bytes).
-        struct XSESSION_INFO_GUEST {
+        struct GuestSessionInfo {
           u8 xnkid[8];
-          XNADDR_GUEST host_address;
+          GuestXnAddr host_address;
           u8 xnkey[16];
         };
-        REX_STATIC_ASSERT_SIZE(XSESSION_INFO_GUEST, 0x3C);
-        auto* info = membase_.TranslateVirtual<XSESSION_INFO_GUEST*>(session_info_ptr);
+        REX_STATIC_ASSERT_SIZE(GuestSessionInfo, 0x3C);
+        auto* info = membase_.TranslateVirtual<GuestSessionInfo*>(session_info_ptr);
         std::memset(info, 0, sizeof(*info));
         const u64 xnkid = HostRandomU64();
         const u64 xnkey[2] = {HostRandomU64(), HostRandomU64()};

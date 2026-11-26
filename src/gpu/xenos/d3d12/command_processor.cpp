@@ -11,19 +11,20 @@
 
 #include <bit>
 #include <algorithm>
+#include <cstdarg>
+#include <cstring>
 #include <ctime>
+#include <format>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
 #if defined(_M_X64) || defined(__x86_64__)
 #include <intrin.h>
 #endif
-#include <format>
-#include <mutex>
-#include <string>
-#include <unordered_map>
-#include <vector>
-#include <cstdarg>
-#include <cstring>
-#include <sstream>
-#include <utility>
 
 #include <rex/bit.h>
 #include <rex/math.h>
@@ -72,11 +73,11 @@ struct DrawPhaseZone {
 };
 }  // namespace
 #define REXGPU_DRAW_PHASE_DECLARE() DrawPhaseZone rexgpu_draw_phase
-#define REXGPU_DRAW_PHASE(name)                                                         \
-  do {                                                                                 \
+#define REXGPU_DRAW_PHASE(name)                                                              \
+  do {                                                                                       \
     static const ___tracy_source_location_data rexgpu_phase_loc = {name, __func__, __FILE__, \
-                                                                    __LINE__, 0};      \
-    rexgpu_draw_phase.Next(&rexgpu_phase_loc);                                           \
+                                                                   __LINE__, 0};             \
+    rexgpu_draw_phase.Next(&rexgpu_phase_loc);                                               \
   } while (0)
 #define REXGPU_DRAW_PHASE_END() rexgpu_draw_phase.End()
 #else
@@ -114,7 +115,10 @@ namespace {
 std::atomic<u64> g_gpu_prof_ns[256];
 // Per-pass report (mp_gpupass.txt every 10 profiled seconds): pass ids by render target set.
 std::mutex g_gpu_pass_mutex;
-std::unordered_map<u64, u32> g_gpu_pass_ids;
+std::unordered_map<u64, u32>& GpuPassIds() {
+  static std::unordered_map<u64, u32> ids;
+  return ids;
+}
 std::vector<std::string> g_gpu_pass_names;
 u64 g_gpu_pass_ns[GpuProf::kPassCount] = {};
 u64 g_gpu_pass_frames = 0;
@@ -140,8 +144,7 @@ struct DrawCycleScope {
   ~DrawCycleScope() {
     g_draw_cycles.store(g_draw_cycles.load(std::memory_order_relaxed) + (DrawCycleStamp() - start),
                         std::memory_order_relaxed);
-    g_draw_count.store(g_draw_count.load(std::memory_order_relaxed) + 1,
-                       std::memory_order_relaxed);
+    g_draw_count.store(g_draw_count.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
   }
 };
 }  // namespace
@@ -167,7 +170,8 @@ std::string D3D12CommandProcessor::TextureBindDiagnosticTags() const {
          " tlg=" + std::to_string(texture_cache_->GetTextureLookupMemoInvalidations()) +
          (render_target_cache_
               ? " rff=" +
-                    std::to_string(GetXenosSettings().render_target_update_fast_path.Get() ? 1 : 0) +
+                    std::to_string(GetXenosSettings().render_target_update_fast_path.Get() ? 1
+                                                                                           : 0) +
                     " rfh=" + std::to_string(render_target_cache_->GetUpdateFastPathHits()) +
                     " rfm=" + std::to_string(render_target_cache_->GetUpdateFastPathMismatches())
               : std::string());
@@ -185,30 +189,32 @@ void D3D12CommandProcessor::GpuProfSetDrawPass() {
     key = key * 0x9E3779B97F4A7C15ull + value + 1;
   }
   std::lock_guard<std::mutex> lock(g_gpu_pass_mutex);
-  auto it = g_gpu_pass_ids.find(key);
+  auto it = GpuPassIds().find(key);
   u32 id;
-  if (it != g_gpu_pass_ids.end()) {
+  if (it != GpuPassIds().end()) {
     id = it->second;
   } else if (g_gpu_pass_names.size() < GpuProf::kPassCount - 1) {
     id = static_cast<u32>(g_gpu_pass_names.size());
     std::string name;
     for (u32 i = 0; i < 1 + xenos::kMaxColorRenderTargets; ++i) {
-      if (!rts[i]) continue;
+      if (!rts[i])
+        continue;
       auto k = rts[i]->GetKey();
-      static const char* kMsaa[] = {"1x", "2x", "4x", "?"};
+      static constexpr const char* kMsaa[] = {"1x", "2x", "4x", "?"};
       u32 width = k.pitch_tiles_at_32bpp * xenos::kEDRAMTileWidthSamples /
                   (k.msaa_samples >= xenos::MSAASamples::k4X ? 2 : 1);
-      name += std::format("{}{} {}w {} @{}t {}  ", k.is_depth ? "d" : "c", i ? std::to_string(i - 1) : "",
-                          width, kMsaa[static_cast<u32>(k.msaa_samples) & 3],
-                          static_cast<u32>(k.base_tiles),
-                          k.is_depth ? xenos::GetDepthRenderTargetFormatName(k.GetDepthFormat())
-                                     : xenos::GetColorRenderTargetFormatName(k.GetColorFormat()));
+      name += std::format(
+          "{}{} {}w {} @{}t {}  ", k.is_depth ? "d" : "c", i ? std::to_string(i - 1) : "", width,
+          kMsaa[static_cast<u32>(k.msaa_samples) & 3], static_cast<u32>(k.base_tiles),
+          k.is_depth ? xenos::GetDepthRenderTargetFormatName(k.GetDepthFormat())
+                     : xenos::GetColorRenderTargetFormatName(k.GetColorFormat()));
     }
     g_gpu_pass_names.push_back(name.empty() ? std::string("(no render targets)") : name);
-    g_gpu_pass_ids.emplace(key, id);
+    GpuPassIds().emplace(key, id);
   } else {
     id = GpuProf::kPassCount - 1;
-    if (g_gpu_pass_names.size() < GpuProf::kPassCount) g_gpu_pass_names.push_back("(other passes)");
+    if (g_gpu_pass_names.size() < GpuProf::kPassCount)
+      g_gpu_pass_names.push_back("(other passes)");
   }
   gpu_prof_.category = static_cast<u8>(GpuProf::kPassBase + id);
 }
@@ -250,7 +256,8 @@ std::string D3D12CommandProcessor::GpuProfLogTags() const {
     if (++g_gpu_pass_reports >= 10 && g_gpu_pass_frames) {
       std::vector<std::pair<u64, u32>> order;
       for (u32 p = 0; p < GpuProf::kPassCount && p < g_gpu_pass_names.size(); ++p) {
-        if (g_gpu_pass_ns[p]) order.emplace_back(g_gpu_pass_ns[p], p);
+        if (g_gpu_pass_ns[p])
+          order.emplace_back(g_gpu_pass_ns[p], p);
       }
       std::sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first > b.first; });
       std::FILE* out = nullptr;
@@ -259,15 +266,20 @@ std::string D3D12CommandProcessor::GpuProfLogTags() const {
         std::tm tm_local;
         localtime_s(&tm_local, &t);
         u64 total = 0;
-        for (auto& o : order) total += o.first;
+        for (auto& o : order)
+          total += o.first;
         std::fprintf(out, "%02d:%02d:%02d frames=%llu draws_total=%.3f ms/frame passes=%zu\n",
                      tm_local.tm_hour, tm_local.tm_min, tm_local.tm_sec,
                      static_cast<unsigned long long>(g_gpu_pass_frames),
-                     total / 1e6 / g_gpu_pass_frames, order.size());
+                     static_cast<double>(total) / 1e6 / static_cast<double>(g_gpu_pass_frames),
+                     order.size());
         for (size_t i = 0; i < order.size() && i < 24; ++i) {
-          std::fprintf(out, "  %6.3f ms %5.1f%% %s\n", order[i].first / 1e6 / g_gpu_pass_frames,
-                       total ? 100.0 * order[i].first / total : 0.0,
-                       g_gpu_pass_names[order[i].second].c_str());
+          std::fprintf(
+              out, "  %6.3f ms %5.1f%% %s\n",
+              static_cast<double>(order[i].first) / 1e6 / static_cast<double>(g_gpu_pass_frames),
+              total ? 100.0 * static_cast<double>(order[i].first) / static_cast<double>(total)
+                    : 0.0,
+              g_gpu_pass_names[order[i].second].c_str());
         }
         std::fclose(out);
       }
@@ -286,9 +298,8 @@ std::string D3D12CommandProcessor::GpuProfLogTags() const {
                 "gp_texr=%.3f gp_dump=%.3f gp_up=%.3f gp_pres=%.3f gp_oth=%.3f gp_marks=%llu",
                 static_cast<unsigned long long>(frames),
                 frames ? static_cast<double>(frame_ns) / 1e6 / static_cast<double>(frames) : 0.0,
-                draw_ms, ms[GpuProf::kRtTransfer], ms[GpuProf::kResolve],
-                ms[GpuProf::kTexLoad], ms[GpuProf::kTexLoadResolved],
-                ms[GpuProf::kResolveDump], ms[GpuProf::kUpload],
+                draw_ms, ms[GpuProf::kRtTransfer], ms[GpuProf::kResolve], ms[GpuProf::kTexLoad],
+                ms[GpuProf::kTexLoadResolved], ms[GpuProf::kResolveDump], ms[GpuProf::kUpload],
                 ms[GpuProf::kPresent], ms[GpuProf::kOther],
                 static_cast<unsigned long long>(frames ? marks / frames : 0));
   return text;
@@ -331,8 +342,7 @@ void D3D12CommandProcessor::GpuProfBeginFrame() {
       REXGPU_ERROR("GPU profiling: failed to create the timestamp query heap");
       return;
     }
-    D3D12_HEAP_PROPERTIES heap_props = {};
-    heap_props.Type = D3D12_HEAP_TYPE_READBACK;
+    const D3D12_HEAP_PROPERTIES& heap_props = gpu::d3d12::objects::kHeapPropertiesReadback;
     D3D12_RESOURCE_DESC desc = {};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
     desc.Width = u64(GpuProf::kMax) * sizeof(u64);
@@ -2802,9 +2812,8 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
   // Untextured geometry such as stencil light volumes tests depth and is excluded.
   REXGPU_DRAW_PHASE("dr_rtcache");
   {
-    bool clear_like =
-        !pixel_shader ||
-        (pixel_shader->GetTextureBindings().empty() && ps_param_gen_pos == UINT32_MAX);
+    bool clear_like = !pixel_shader || (pixel_shader->GetTextureBindings().empty() &&
+                                        ps_param_gen_pos == UINT32_MAX);
     if (normalized_depth_control.z_enable &&
         normalized_depth_control.zfunc != xenos::CompareFunction::kAlways) {
       clear_like = false;
@@ -2824,8 +2833,8 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
       if (!((normalized_color_mask >> (4 * i)) & 0b1111)) {
         continue;
       }
-      auto blend = regs.Get<xenos::reg::RB_BLENDCONTROL>(
-          xenos::reg::RB_BLENDCONTROL::kRTRegisterIndices[i]);
+      auto blend =
+          regs.Get<xenos::reg::RB_BLENDCONTROL>(xenos::reg::RB_BLENDCONTROL::kRTRegisterIndices[i]);
       if (blend.color_srcblend != xenos::BlendFactor::kOne ||
           blend.color_destblend != xenos::BlendFactor::kZero ||
           blend.color_comb_fcn != xenos::BlendOp::kAdd ||
@@ -2895,7 +2904,8 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
   u32 draw_resolution_scale_y = texture_cache_->GetDrawResolutionScaleY();
   // A 4x view drawn into the 1x render targets owning its EDRAM (gpu.d3d12.msaa_4x_alias_as_1x):
   // each guest pixel of the 4x view is 2x2 samples, which are 2x2 pixels of the 1x target.
-  const bool msaa_4x_as_1x = host_render_targets_used && render_target_cache_->IsLastUpdateMsaa4xAs1x();
+  const bool msaa_4x_as_1x =
+      host_render_targets_used && render_target_cache_->IsLastUpdateMsaa4xAs1x();
   if (msaa_4x_as_1x) {
     draw_resolution_scale_x *= 2;
     draw_resolution_scale_y *= 2;

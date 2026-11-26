@@ -551,7 +551,6 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
   std::unordered_multimap<u32, Texture*> textures_by_base_page_;
   void ForgetTextureBasePage(const Texture& texture);
 
- private:
   u64 current_submission_time_ = 0;
 
   std::unordered_map<TextureKey, std::unique_ptr<Texture>, TextureKey::Hasher> textures_;

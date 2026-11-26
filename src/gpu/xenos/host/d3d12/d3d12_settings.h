@@ -38,11 +38,12 @@ class D3D12Settings : public SettingOwner {
   REX_SETTING(bool, async_replay_wait, false,
               "Diagnostic: with async replay, wait after each submission until the replay thread "
               "has executed it, so the two threads never run at the same time");
-  REX_SETTING(i32, async_replay_guard, 0,
-              "Diagnostic: with async replay, wait for the replay thread before some command thread "
-              "work - 1 creating textures, 2 creating texture descriptors, 4 render target transfers "
-              "and clears, 8 shared memory uploads, 16 loading texture data",
-              Range{0, 31});
+  REX_SETTING(
+      i32, async_replay_guard, 0,
+      "Diagnostic: with async replay, wait for the replay thread before some command thread "
+      "work - 1 creating textures, 2 creating texture descriptors, 4 render target transfers "
+      "and clears, 8 shared memory uploads, 16 loading texture data",
+      Range{0, 31});
   // 18 = texture data loads (16) + texture descriptor creation (2): with async replay, the NVIDIA
   // driver (GTX 1050 Ti) corrupted textures (red/green static) when these wrote descriptors while
   // the replay thread recorded or submitted a command list. Bit 8 must stay off: shared memory
@@ -56,10 +57,11 @@ class D3D12Settings : public SettingOwner {
               "Threads that copy guest memory into upload buffers off the GPU command thread, 0 "
               "copies inline. Command lists and guest-visible writes wait for the queued copies",
               Range{0, 4});
-  REX_SETTING(i32, upload_prefetch_frames, 0,
-              "At frame start, upload again in one batch the parts of the ranges uploaded on demand "
-              "in this many previous frames that are invalid again, 0 turns it off",
-              Range{0, 7});
+  REX_SETTING(
+      i32, upload_prefetch_frames, 0,
+      "At frame start, upload again in one batch the parts of the ranges uploaded on demand "
+      "in this many previous frames that are invalid again, 0 turns it off",
+      Range{0, 7});
   REX_SETTING(i32, texture_recycle_pool_mb, 0,
               "Keep evicted texture resources up to this many MB for reuse by textures of the same "
               "description, instead of creating and destroying them, 0 turns it off",
@@ -78,14 +80,16 @@ class D3D12Settings : public SettingOwner {
   REX_SETTING(bool, resolve_to_texture, false,
               "Copy a resolve straight from the host render target into a texture that samples "
               "the same memory (exact match, k_8_8_8_8 1x only) instead of reloading it");
-  REX_SETTING(bool, resolve_to_texture_verify, false,
-              "With resolve_to_texture: copy into a shadow texture instead, keep the normal reload, "
-              "and compare both now and then (fps log rtt_ok= / rtt_bad= / rtt_swap=)");
+  REX_SETTING(
+      bool, resolve_to_texture_verify, false,
+      "With resolve_to_texture: copy into a shadow texture instead, keep the normal reload, "
+      "and compare both now and then (fps log rtt_ok= / rtt_bad= / rtt_swap=)");
   REX_SETTING(bool, resolve_to_texture_invert_swap, false,
               "Diagnostic: invert the red/blue swap rule of resolve_to_texture");
-  REX_SETTING(bool, texture_load_census, false,
-              "Count texture data loads by texture (loads and bytes), the top ones every 10 seconds "
-              "in mp_texload.txt in the working folder");
+  REX_SETTING(
+      bool, texture_load_census, false,
+      "Count texture data loads by texture (loads and bytes), the top ones every 10 seconds "
+      "in mp_texload.txt in the working folder");
   REX_SETTING(bool, command_census, false,
               "Count replayed D3D12 commands by type and how many repeat the previous identical "
               "command (per root parameter for root arguments), every 10 s in mp_cmdcensus.txt");

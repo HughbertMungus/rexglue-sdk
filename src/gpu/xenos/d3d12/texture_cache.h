@@ -14,9 +14,9 @@
 #include <array>
 #include <atomic>
 #include <functional>
-#include <string>
-#include <memory>
 #include <list>
+#include <memory>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -78,8 +78,12 @@ class D3D12TextureCache final : public TextureCache {
   /** fps log rtt_n= rtt_ok= rtt_bad= rtt_swap= (cumulative). */
   std::string ResolveToTextureLogTags() const;
 
-  u64 GetUnloadedTextureBinds() const { return unloaded_texture_binds_.load(std::memory_order_relaxed); }
-  u64 GetOutdatedTextureBinds() const { return outdated_texture_binds_.load(std::memory_order_relaxed); }
+  u64 GetUnloadedTextureBinds() const {
+    return unloaded_texture_binds_.load(std::memory_order_relaxed);
+  }
+  u64 GetOutdatedTextureBinds() const {
+    return outdated_texture_binds_.load(std::memory_order_relaxed);
+  }
 
   struct TextureSRVKey {
     TextureKey key;

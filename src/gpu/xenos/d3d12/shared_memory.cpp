@@ -404,7 +404,7 @@ bool D3D12SharedMemory::AllocateSparseHostGPUMemoryRange(u32 offset_allocations,
 }
 
 bool D3D12SharedMemory::UploadRanges(const std::vector<std::pair<u32, u32>>& upload_page_ranges) {
-  GpuProfScope gpu_prof_scope(command_processor_.gpu_prof(), GpuProf::kUpload);
+  GpuProfScope gpu_prof_scope(command_processor_.GetGpuProf(), GpuProf::kUpload);
   if (upload_page_ranges.empty()) {
     return true;
   }
@@ -452,8 +452,7 @@ bool D3D12SharedMemory::UploadRanges(const std::vector<std::pair<u32, u32>>& upl
         // is equivalent to copying now: a write in between invalidates them and they are uploaded
         // again on the next request. The GPU reads the upload buffer only once the submission's
         // command list executes, which waits for this copy's ticket.
-        if (copy_enqueued_ - copy_completed_.load(std::memory_order_acquire) >=
-            kCopyDoneRing - 1) {
+        if (copy_enqueued_ - copy_completed_.load(std::memory_order_acquire) >= kCopyDoneRing - 1) {
           WaitForUploads(copy_enqueued_ - kCopyDoneRing / 2);  // Keep the ring from wrapping.
         }
         {

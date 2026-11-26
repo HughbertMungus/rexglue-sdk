@@ -12,15 +12,15 @@
 #pragma once
 
 #include <algorithm>
-#include <condition_variable>
-#include <mutex>
-#include <thread>
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -72,7 +72,7 @@ class D3D12CommandProcessor : public CommandProcessor {
     return deferred_command_list_;
   }
   /** GPU timing categories (gpu.d3d12.gpu_profile_interval); see GpuProfScope. */
-  GpuProf& gpu_prof() { return gpu_prof_; }
+  GpuProf& GetGpuProf() { return gpu_prof_; }
 
   u64 GetCurrentSubmission() const { return submission_current_; }
 
@@ -276,14 +276,15 @@ class D3D12CommandProcessor : public CommandProcessor {
            " pf=" + std::to_string(GetD3D12Settings().upload_prefetch_frames.Get()) +
            " ds=" + std::to_string(GetD3D12Settings().defer_guest_stores.Get() ? 1 : 0) +
            " fd=" + std::to_string(GetD3D12Settings().fetch_dedup.Get() ? 1 : 0) +
-           " rc=" + std::to_string(GetD3D12Settings().texture_recycle_pool_mb.Get()) +
-           " tdr=" +
-           std::to_string(texture_descriptor_rewrites_after_destroy_.load(std::memory_order_relaxed)) +
+           " rc=" + std::to_string(GetD3D12Settings().texture_recycle_pool_mb.Get()) + " tdr=" +
+           std::to_string(
+               texture_descriptor_rewrites_after_destroy_.load(std::memory_order_relaxed)) +
            TextureBindDiagnosticTags() +
            (texture_cache_ ? texture_cache_->ResolveToTextureLogTags() : std::string()) + " tpf=" +
            std::to_string(GetXenosSettings().texture_cpu_written_reload_per_frame.Get() ? 1 : 0) +
            " tsf=" +
-           std::to_string(GetXenosSettings().texture_cpu_written_reload_skip_same_frame.Get() ? 1 : 0) +
+           std::to_string(GetXenosSettings().texture_cpu_written_reload_skip_same_frame.Get() ? 1
+                                                                                              : 0) +
            GpuProfLogTags();
   }
   /** tnl= / tod= (cumulative): textures bound never loaded / still outdated (texture cache). */

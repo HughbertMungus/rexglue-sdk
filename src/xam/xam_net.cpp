@@ -660,10 +660,9 @@ void NetDll_XNetInAddrToString_entry([[maybe_unused]] u32 caller, u32 in_addr,
   if (!string_out || !string_size) {
     return;
   }
-  const std::string text = std::to_string((in_addr >> 24) & 0xFF) + "." +
-                           std::to_string((in_addr >> 16) & 0xFF) + "." +
-                           std::to_string((in_addr >> 8) & 0xFF) + "." +
-                           std::to_string(in_addr & 0xFF);
+  const std::string text =
+      std::to_string((in_addr >> 24) & 0xFF) + "." + std::to_string((in_addr >> 16) & 0xFF) + "." +
+      std::to_string((in_addr >> 8) & 0xFF) + "." + std::to_string(in_addr & 0xFF);
   rex::string::CopyTruncating(string_out, text, string_size);
 }
 
