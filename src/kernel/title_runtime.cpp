@@ -130,7 +130,7 @@ kernel::IThreadRegistry& TitleRuntime::GetThreadRegistry() {
 }
 
 kernel::ITitleWorkspace& TitleRuntime::GetGuestWorkspace() {
-  return state_->GetWorkspaceView();
+  return *state_;  // follows the current workspace (CreateWorkspace can replace it)
 }
 
 kernel::ISystemHeap& TitleRuntime::GetGuestHeap() {

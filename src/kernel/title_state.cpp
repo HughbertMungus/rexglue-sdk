@@ -30,6 +30,7 @@
 
 #include <rex/utility.h>
 
+#include "kernel/thread_wait.h"
 #include "kernel/title_context.h"
 #include "kernel/apu.h"
 #include <rex/assert.h>
@@ -105,9 +106,7 @@ void TitleState::ResolveRoots() {
       paths.game_writable.Get() ? filesystem::MountFlags::kWritable : filesystem::MountFlags::kNone;
   user_data_root_ = REX_PATHS().user_root.Get();
   update_data_root_ = paths.update_root.Get();
-  metadata_root_ = paths.metadata_root.GetLayer() == SettingLayer::kDefault
-                       ? std::filesystem::path()
-                       : paths.metadata_root.Get();
+  metadata_root_ = paths.metadata_root.Get();
 }
 
 filesystem::IFileSystem* TitleState::GetFileSystem() const {
@@ -209,6 +208,7 @@ Result<void> TitleState::LoadKernel() {
   Clock::SetGuestTimeScalar(1.0);
 
   platform::WidenProcessAffinity();
+  MeasureWaitSpinBound();
 
   ui_ = nullptr;
   user_language_ = ResolveUserLanguage(GetKernelSettings().user_language.Get(), ui_);
@@ -425,7 +425,7 @@ void TitleState::DetachSystems() {
 void TitleState::Shutdown() {
   title_launched_.store(false, std::memory_order_release);
   if (settings_control_) {
-    settings_control_->Thaw(SettingLife::kUntilLaunch);
+    settings_control_->Thaw(SettingMode::kLockedInGame);
     settings_control_ = nullptr;
   }
   TitleRuntime* self = &owner_;
@@ -525,20 +525,16 @@ WorkspaceHeap& TitleState::GetWorkspace() {
   return *workspace_;
 }
 
-ITitleWorkspace& TitleState::GetWorkspaceView() {
-  return workspace_view_;
-}
-
-Result<u32> TitleState::WorkspaceView::Allocate(u32 size, bool zero) {
-  if (!heap_) {
-    return Err<u32>(ErrorCategory::kMemory, "the title has no workspace");
+Result<u32> TitleState::Allocate(u32 size, bool zero) {
+  if (!workspace_) {
+    return Err<u32>(ErrorCategory::kRuntime, "the title has no workspace");
   }
-  return heap_->Allocate(size, zero);
+  return workspace_->Allocate(size, zero);
 }
 
-void TitleState::WorkspaceView::Free(u32 address) {
-  if (heap_) {
-    heap_->Free(address);
+void TitleState::Free(u32 address) {
+  if (workspace_) {
+    workspace_->Free(address);
   }
 }
 
@@ -593,7 +589,7 @@ void TitleState::ReportTitleLaunched() {
     if (services && services->controls) {
       settings_control_ = services->controls->Get<ISettingsRegistryControl>();
       if (settings_control_) {
-        settings_control_->Freeze(SettingLife::kUntilLaunch);
+        settings_control_->Freeze(SettingMode::kLockedInGame);
       }
     }
   }
@@ -809,7 +805,7 @@ Result<void> TitleState::CreateXAM() {
           .exit = *this,
           .debug = *this,
           .heap = *memory_,
-          .workspace = workspace_view_,
+          .workspace = *this,
           .file_system = *file_system_,
           .file_system_factory = *GetKernelServices()->file_system,
           .membase = memory_->GetMembase(),

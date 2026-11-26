@@ -108,7 +108,10 @@ namespace kernel {
  * public TitleRuntime forwards its calls here. The subsystem getters are valid between Load and
  * Unload.
  */
-class TitleState : public ITitleExit, public ITitleDebugOutput, public rex::NonCopyable {
+class TitleState : public ITitleExit,
+                   public ITitleDebugOutput,
+                   public ITitleWorkspace,
+                   public rex::NonCopyable {
  public:
   /**
    * Creates an unloaded state for a title image.
@@ -292,9 +295,6 @@ class TitleState : public ITitleExit, public ITitleDebugOutput, public rex::NonC
 
   kernel::WorkspaceHeap& GetWorkspace();
 
-  /** The title workspace that stays valid when CreateWorkspace replaces the heap. */
-  kernel::ITitleWorkspace& GetWorkspaceView();
-
   kernel::IModuleRegistry& GetModuleRegistry();
 
   kernel::INotificationBroadcaster& GetNotificationBroadcaster();
@@ -347,6 +347,10 @@ class TitleState : public ITitleExit, public ITitleDebugOutput, public rex::NonC
 
   /** Logs debug text the title printed, in the title category. */
   void WriteTitleDebugString(std::string_view text) override;
+
+  /** Allocates from the current workspace, which a title workspace size header can replace. */
+  [[nodiscard]] Result<u32> Allocate(u32 size, bool zero) override;
+  void Free(u32 address) override;
 
   bool IsTerminatingTitle() const { return terminating_title_.load(std::memory_order_acquire); }
 
@@ -455,22 +459,6 @@ class TitleState : public ITitleExit, public ITitleDebugOutput, public rex::NonC
   std::unique_ptr<TitleContext> title_context_;
   std::unique_ptr<kernel::Dispatcher> dispatcher_;
   std::unique_ptr<kernel::WorkspaceHeap> workspace_;
-  /**
-   * The workspace that XAM and GetGuestWorkspace hand out. CreateWorkspace replaces workspace_
-   * when the XEX declares its own workspace size, after XAM was attached with the default one, so
-   * a reference to *workspace_ would dangle (XamAlloc then calls through freed memory). This
-   * forwards to whichever WorkspaceHeap is current.
-   */
-  class WorkspaceView final : public kernel::ITitleWorkspace {
-   public:
-    explicit WorkspaceView(const std::unique_ptr<kernel::WorkspaceHeap>& heap) : heap_(heap) {}
-    [[nodiscard]] Result<u32> Allocate(u32 size, bool zero) override;
-    void Free(u32 address) override;
-
-   private:
-    const std::unique_ptr<kernel::WorkspaceHeap>& heap_;
-  };
-  WorkspaceView workspace_view_{workspace_};
   u32 kernel_guest_globals_ = 0;
   std::atomic<bool> terminating_title_{false};
   std::atomic<bool> terminate_claimed_{false};

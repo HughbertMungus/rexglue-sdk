@@ -668,14 +668,17 @@ void NetDll_XNetInAddrToString_entry([[maybe_unused]] u32 caller, u32 in_addr,
 }
 
 u32 NetDll_XNetXnAddrToInAddr_entry([[maybe_unused]] u32 caller, GuestPtrT<XNADDR> xn_addr,
-                                    [[maybe_unused]] MappedVoid xid, GuestPtrT<in_addr> in_addr_ptr) {
-  // System Link has no key exchange: the peer's IN_ADDR is the address in its XNADDR, in the
-  // same network order bytes.
-  if (!xn_addr || !in_addr_ptr) {
+                                    [[maybe_unused]] MappedVoid xid, MappedVoid in_addr) {
+  if (!xn_addr || !in_addr) {
     return 1;
   }
-  in_addr_ptr->s_addr = xn_addr->ina.s_addr;
-  return 0;
+  u32 addr = 0;
+  std::memcpy(&addr, &xn_addr->inaOnline, sizeof(addr));
+  if (!addr) {
+    std::memcpy(&addr, &xn_addr->ina, sizeof(addr));
+  }
+  std::memcpy(in_addr.GetHostPtr(), &addr, sizeof(addr));
+  return addr ? 0 : 1;
 }
 
 u32 NetDll_XNetInAddrToXnAddr_entry([[maybe_unused]] u32 caller, GuestPtrT<in_addr> in_addr_ptr,
@@ -997,6 +1000,14 @@ u32 NetDll_bind_entry([[maybe_unused]] u32 caller, u32 socket_handle, GuestPtrT<
   }
 
   N_XSOCKADDR_IN native_name(name);
+
+  const u32 port = native_name.sin_port;
+  if (port > 0 && port < 1024) {
+    native_name.sin_port = static_cast<u16>(port + 10000);
+    REXXAM_WARN("NetDll_bind: port {} requires privileges, remapping to port {}", port,
+                port + 10000);
+  }
+
   kernel::X_STATUS status = socket->Bind(&native_name, namelen);
   if (kernel::XFAILED(status)) {
     CurrentThread().SetLastError(IsValidNameLength(namelen) ? CallError(*socket) : kWSAEFAULT);
