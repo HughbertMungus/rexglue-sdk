@@ -437,6 +437,7 @@ void kernel::TitleState::StopThreads() {
 }
 
 void kernel::TitleState::ExitTitle(TitleExitReason reason) {
+  REXSYS_INFO("The title exits, reason {}", static_cast<int>(reason));
   ReportTitleExit(reason);
   TerminateTitle();
 }

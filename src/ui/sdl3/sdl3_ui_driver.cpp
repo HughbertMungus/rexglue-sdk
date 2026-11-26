@@ -261,6 +261,7 @@ struct SDL3UIDriver::State {
         break;
       }
       case SDL_EVENT_WINDOW_CLOSE_REQUESTED: {
+        REXUI_INFO("The window was asked to close");
         UIEvent e(UIEvent::Type::kClose);
         Deliver(e);
         break;
@@ -362,6 +363,7 @@ struct SDL3UIDriver::State {
     }
     switch (event.type) {
       case SDL_EVENT_QUIT: {
+        REXUI_INFO("The application was asked to quit (SDL_EVENT_QUIT)");
         quit_requested = true;
         UIEvent e(UIEvent::Type::kClose);
         Deliver(e);

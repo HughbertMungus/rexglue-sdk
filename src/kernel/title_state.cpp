@@ -708,6 +708,7 @@ Result<void> TitleState::Launch() {
   monitor_ = platform::Spawn("Title Monitor", [this, main_thread](const std::stop_token&) {
     GetThreadRegistry().GetObjectWaiter().WaitGuestObject(main_thread, 0, 0, 0, nullptr);
     kernel::CloseOwned(GetObjectTable(), main_thread);
+    REXSYS_INFO("The title's main thread ended");
     ReportTitleExit(TitleExitReason::kNormalExit);
   });
   return Ok();

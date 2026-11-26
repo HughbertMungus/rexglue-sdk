@@ -293,6 +293,7 @@ void XamLoaderLaunchTitle_entry(MappedString raw_name_ptr, u32 flags) {
 }
 
 void XamLoaderTerminateTitle_entry() {
+  REXXAM_INFO("The title called XamLoaderTerminateTitle");
   // This function does not return.
   CurrentTitle().exit.TerminateTitle();
 }
