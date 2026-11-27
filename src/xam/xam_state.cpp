@@ -1,6 +1,8 @@
 #include "xam/xam_state.h"
 
 #include <atomic>
+#include <mutex>
+#include <utility>
 
 #include <rex/assert.h>
 #include <rex/module.h>
@@ -49,7 +51,33 @@ XAMTitle::XAMTitle(const XAMKernelInterfaces& title)
       notifier(Require<kernel::INotificationBroadcaster>()),
       overlapped_dispatcher(Require<kernel::IOverlappedDispatcher>()) {}
 
+namespace {
+std::mutex g_pending_launch_mutex;
+PendingSelfLaunch g_pending_launch;
+}  // namespace
+
+void StorePendingSelfLaunch(const XAMLoaderState& state) {
+  std::lock_guard lock(g_pending_launch_mutex);
+  g_pending_launch = {.present = true, .state = state};
+}
+
+PendingSelfLaunch TakePendingSelfLaunch() {
+  std::lock_guard lock(g_pending_launch_mutex);
+  return std::exchange(g_pending_launch, {});
+}
+
+bool HasPendingSelfLaunch() {
+  std::lock_guard lock(g_pending_launch_mutex);
+  return g_pending_launch.present;
+}
+
 XAMState::XAMState(const XAMKernelInterfaces& title) : title_(title) {
+  if (PendingSelfLaunch pending = TakePendingSelfLaunch(); pending.present) {
+    // The previous launch of this title relaunched itself: hand over its launch data.
+    loader_state_.launch_data_present = pending.state.launch_data_present;
+    loader_state_.launch_data = std::move(pending.state.launch_data);
+    loader_state_.launch_flags = pending.state.launch_flags;
+  }
   app_manager_ = std::make_unique<rex::xam::AppManager>();
   user_profile_ = std::make_unique<rex::xam::UserProfile>();
   content_manager_ = std::make_unique<ContentManager>(title_, *user_profile_);

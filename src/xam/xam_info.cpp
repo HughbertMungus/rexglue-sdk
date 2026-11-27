@@ -232,6 +232,7 @@ u32 XamGetExecutionId_entry(MappedU32 info_ptr) {
 }
 
 u32 XamLoaderSetLaunchData_entry(MappedVoid data, u32 size) {
+  REXXAM_INFO("The title stores {} bytes of launch data", size);
   auto& loader_data = CurrentXAM().GetLoaderState();
   loader_data.launch_data_present = size ? true : false;
   loader_data.launch_data.resize(size);
@@ -256,6 +257,8 @@ u32 XamLoaderGetLaunchDataSize_entry(MappedU32 size_ptr) {
 
 u32 XamLoaderGetLaunchData_entry(MappedVoid buffer_ptr, u32 buffer_size) {
   auto& loader_data = CurrentXAM().GetLoaderState();
+  REXXAM_INFO("The title reads its launch data ({} bytes stored)",
+              loader_data.launch_data_present ? loader_data.launch_data.size() : 0);
   if (!loader_data.launch_data_present) {
     return kernel::X_ERROR_NOT_FOUND;
   }
@@ -282,6 +285,14 @@ void XamLoaderLaunchTitle_entry(MappedString raw_name_ptr, u32 flags) {
               rex::string::utf8_find_base_guest_path(executable->GetPath()), path);
         }
         loader_data.launch_path = path;
+      }
+      REXXAM_INFO("The title launches '{}' (flags {:08X})", loader_data.launch_path, flags);
+      auto executable = CurrentTitle().objects.Get<kernel::ILoadedModule>(
+          CurrentTitle().modules.GetExecutable().value_or(0));
+      if (executable && rex::string::utf8_find_name_from_guest_path(loader_data.launch_path) ==
+                            rex::string::utf8_find_name_from_guest_path(executable->GetPath())) {
+        // A relaunch of the running executable: keep the launch data for the next launch.
+        StorePendingSelfLaunch(loader_data);
       }
     } else {
       REXXAM_INFO("The title exits to the dashboard");

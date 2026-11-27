@@ -118,4 +118,11 @@ REX_DECLARE_INTERFACE(IXAMTitleServices, 2)
   [[nodiscard]] virtual std::unique_ptr<filesystem::IXDBFTitleData> GetTitleXDBF() const = 0;
 };
 
+/**
+ * Reports whether the last title asked to launch its own executable again (XamLoaderLaunchTitle
+ * with the running executable). The next XAM attach then gets its launch data, as a console
+ * keeps it across a relaunch, so an app can restart the title instead of closing.
+ */
+REX_XAM_API bool HasPendingSelfLaunch();
+
 }  // namespace rex::xam

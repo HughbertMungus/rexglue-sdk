@@ -48,6 +48,18 @@ struct XAMLoaderState {
   std::string launch_path; /**< `game:\default.xex` when the title passed no path. */
 };
 
+/** A relaunch of the running executable, kept for the next attach. */
+struct PendingSelfLaunch {
+  bool present = false;
+  XAMLoaderState state;
+};
+
+/** Stores a relaunch request for the next attach (any thread). */
+void StorePendingSelfLaunch(const XAMLoaderState& state);
+
+/** Takes the stored relaunch request, empty when there is none (any thread). */
+PendingSelfLaunch TakePendingSelfLaunch();
+
 class XAMState;
 
 /** Returns the state of the attached title, null while no title is attached. */
