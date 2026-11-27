@@ -285,8 +285,21 @@ class D3D12CommandProcessor : public CommandProcessor {
            " tsf=" +
            std::to_string(GetXenosSettings().texture_cpu_written_reload_skip_same_frame.Get() ? 1
                                                                                               : 0) +
-           GpuProfLogTags();
+           GpuProfLogTags() + " pnew=" +
+           std::to_string(pipeline_cache_ ? pipeline_cache_->TakePipelinesCreated() : 0u) +
+           OcclusionLogTags();
   }
+  /** oq=begins/ends/fake answers of guest occlusion queries this second; resets them. */
+  std::string OcclusionLogTags() const {
+    std::string tags = " oq=" + std::to_string(occlusion_log_begins_) + "/" +
+                       std::to_string(occlusion_log_ends_) + "/" +
+                       std::to_string(occlusion_log_fallbacks_);
+    occlusion_log_begins_ = occlusion_log_ends_ = occlusion_log_fallbacks_ = 0;
+    return tags;
+  }
+  mutable u32 occlusion_log_begins_ = 0;
+  mutable u32 occlusion_log_ends_ = 0;
+  mutable u32 occlusion_log_fallbacks_ = 0;
   /** tnl= / tod= (cumulative): textures bound never loaded / still outdated (texture cache). */
   std::string TextureBindDiagnosticTags() const;
   /** gp_* fields (ms per profiled frame by category) while GPU profiling is on; resets them. */
@@ -466,7 +479,10 @@ class D3D12CommandProcessor : public CommandProcessor {
   bool InitializeOcclusionQueryResources();
   void ShutdownOcclusionQueryResources();
   bool BeginGuestOcclusionQuery(u32 sample_count_address);
-  bool EndGuestOcclusionQuery(xenos::DepthSampleCounts* sample_counts);
+  /** Ends the active host query, waits for it and returns its sample count in samples_out. */
+  bool EndGuestOcclusionQuery(u64& samples_out);
+  /** Ends the active host query without reading it (the guest reset the counter). */
+  void AbandonGuestOcclusionQuery();
   void DisableHostOcclusionQueries();
   u64 NormalizeOcclusionSamples(u64 samples) const;
   void WriteGuestOcclusionResult(xenos::DepthSampleCounts* sample_counts, u64 samples);
@@ -737,6 +753,16 @@ class D3D12CommandProcessor : public CommandProcessor {
     u32 host_index = UINT32_MAX;
     bool valid = false;
   } active_occlusion_query_;
+  // The Xenos sample counter is global: a ZPD event without the "finished" marker resets it and
+  // one with the marker writes the count since that reset to its own address, so begin and end
+  // addresses need not pair (Black Ops begins a second query before ending the first). Samples
+  // of the host query segments ended since the last reset, the active one continuing the count.
+  u64 occlusion_samples_since_reset_ = 0;
+  // Host query indices of segments closed at submission ends since the reset (results resolved).
+  std::vector<u32> occlusion_closed_segments_;
+  // A segment was closed at a submission end: the next submission resumes counting.
+  bool occlusion_resume_pending_ = false;
+  u32 occlusion_resume_address_ = 0;
 
   D3D12_VIEWPORT ff_viewport_;
   D3D12_RECT ff_scissor_;

@@ -46,8 +46,9 @@
 namespace {
 
 // REX_FPS_LOG=1 appends one line per second to mp_fps.txt in the working folder: the guest swaps
-// (frames) of that second, measured on the command processor thread (bo2-bisect perf/0004, the
-// measurement every P2 A/B in bo2-dev uses). Off unless the variable is set.
+// (frames) of that second and the longest gap between two of them (max_ms), measured on the
+// command processor thread (bo2-bisect perf/0004, the measurement every P2 A/B in bo2-dev uses).
+// Off unless the variable is set.
 #if defined(__clang__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -66,9 +67,20 @@ void FpsLogTick(const TagsFn& tags) {
   static auto window_start = std::chrono::steady_clock::now();
   static u32 frames = 0;
   static u64 total = 0;
+  // Longest gap between two guest swaps in the window (max_ms=): shows hitches the average hides.
+  static auto last_swap = window_start;
+  static double max_gap_ms = 0.0;
+  // Shortest gap (min_ms=) and gaps over 25 ms (slow=): uneven pacing at a steady average.
+  static double min_gap_ms = 1e9;
+  static u32 slow_gaps = 0;
   ++frames;
   ++total;
   const auto now = std::chrono::steady_clock::now();
+  const double gap_ms = std::chrono::duration<double, std::milli>(now - last_swap).count();
+  max_gap_ms = std::max(max_gap_ms, gap_ms);
+  min_gap_ms = std::min(min_gap_ms, gap_ms);
+  slow_gaps += gap_ms > 25.0 ? 1 : 0;
+  last_swap = now;
   const auto elapsed =
       std::chrono::duration_cast<std::chrono::milliseconds>(now - window_start).count();
   if (elapsed >= 1000 && file != nullptr) {
@@ -79,11 +91,16 @@ void FpsLogTick(const TagsFn& tags) {
 #else
     localtime_r(&t, &tm_local);
 #endif
-    std::fprintf(file, "%02d:%02d:%02d fps=%.1f frames=%u total=%llu %s\n", tm_local.tm_hour,
-                 tm_local.tm_min, tm_local.tm_sec, frames * 1000.0 / static_cast<double>(elapsed),
-                 frames, static_cast<unsigned long long>(total), tags().c_str());
+    std::fprintf(
+        file, "%02d:%02d:%02d fps=%.1f frames=%u total=%llu max_ms=%.1f min_ms=%.1f slow=%u %s\n",
+        tm_local.tm_hour, tm_local.tm_min, tm_local.tm_sec,
+        frames * 1000.0 / static_cast<double>(elapsed), frames,
+        static_cast<unsigned long long>(total), max_gap_ms, min_gap_ms, slow_gaps, tags().c_str());
     std::fflush(file);
     frames = 0;
+    max_gap_ms = 0.0;
+    min_gap_ms = 1e9;
+    slow_gaps = 0;
     window_start = now;
   }
 }

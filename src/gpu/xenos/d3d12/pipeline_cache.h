@@ -109,7 +109,11 @@ class PipelineCache {
     return reinterpret_cast<const Pipeline*>(handle)->state.load(std::memory_order_acquire);
   }
 
+  /** Pipelines created since the last call (the fps log's pnew=; new pipelines cause hitches). */
+  u32 TakePipelinesCreated() { return pipelines_created_.exchange(0, std::memory_order_relaxed); }
+
  private:
+  std::atomic<u32> pipelines_created_{0};
   REX_PACKED_STRUCT(ShaderStoredHeader, {
     u64 ucode_data_hash;
 

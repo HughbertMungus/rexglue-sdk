@@ -2366,6 +2366,7 @@ const std::vector<u32>& PipelineCache::GetGeometryShader(GeometryShaderKey key) 
 
 ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
     const PipelineRuntimeDescription& runtime_description) {
+  pipelines_created_.fetch_add(1, std::memory_order_relaxed);
   const PipelineDescription& description = runtime_description.description;
 
   if (runtime_description.pixel_shader != nullptr) {
