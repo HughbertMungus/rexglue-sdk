@@ -479,8 +479,10 @@ class D3D12CommandProcessor : public CommandProcessor {
   bool InitializeOcclusionQueryResources();
   void ShutdownOcclusionQueryResources();
   bool BeginGuestOcclusionQuery(u32 sample_count_address);
-  /** Ends the active host query, waits for it and returns its sample count in samples_out. */
-  bool EndGuestOcclusionQuery(u64& samples_out);
+  /** Ends the active host query segment and resolves it (read later by PollOcclusionResults). */
+  bool EndGuestOcclusionQuery();
+  /** Writes the guest results of finished queries whose submissions the GPU has completed. */
+  void PollOcclusionResults();
   /** Ends the active host query without reading it (the guest reset the counter). */
   void AbandonGuestOcclusionQuery();
   void DisableHostOcclusionQueries();
@@ -488,6 +490,9 @@ class D3D12CommandProcessor : public CommandProcessor {
   void WriteGuestOcclusionResult(xenos::DepthSampleCounts* sample_counts, u64 samples);
 
   void WriteGammaRampSRV(bool is_pwl, D3D12_CPU_DESCRIPTOR_HANDLE handle) const;
+
+  void PrepareForWait() override;
+  void OnWaitTick() override;
 
   bool device_removed_ = false;
 
@@ -757,9 +762,15 @@ class D3D12CommandProcessor : public CommandProcessor {
   // one with the marker writes the count since that reset to its own address, so begin and end
   // addresses need not pair (Black Ops begins a second query before ending the first). Samples
   // of the host query segments ended since the last reset, the active one continuing the count.
-  u64 occlusion_samples_since_reset_ = 0;
-  // Host query indices of segments closed at submission ends since the reset (results resolved).
-  std::vector<u32> occlusion_closed_segments_;
+  // Host query indices of the segments ended since the last reset (results resolved).
+  std::vector<u32> occlusion_reset_segments_;
+  struct PendingOcclusionResult {
+    u32 guest_address;
+    u64 submission;             // Complete once the submission fence reaches it.
+    std::vector<u32> segments;  // Summed into the guest's count.
+  };
+  std::deque<PendingOcclusionResult> pending_occlusion_results_;
+  static constexpr size_t kMaxPendingOcclusionResults = 1024;
   // A segment was closed at a submission end: the next submission resumes counting.
   bool occlusion_resume_pending_ = false;
   u32 occlusion_resume_address_ = 0;

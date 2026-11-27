@@ -519,11 +519,12 @@ bool D3D12CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffe
       sample_counts->ZFail_A == kQueryFinished || sample_counts->ZFail_B == kQueryFinished;
   bool is_end = is_end_via_z_pass || is_end_via_z_fail;
 
+  PollOcclusionResults();
+
   if (!is_end) {
     // Reset: a query still counting is dropped, counting restarts here.
     AbandonGuestOcclusionQuery();
-    occlusion_samples_since_reset_ = 0;
-    occlusion_closed_segments_.clear();
+    occlusion_reset_segments_.clear();
     occlusion_resume_pending_ = false;
     if (!BeginGuestOcclusionQuery(sample_count_addr)) {
       return write_fallback_result();
@@ -537,21 +538,18 @@ bool D3D12CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffe
     // Nothing was drawn since the last submission ended: count from the closed segments.
     BeginSubmission(true);
   }
-  if (!active_occlusion_query_.valid) {
+  if (!active_occlusion_query_.valid || !EndGuestOcclusionQuery()) {
     return write_fallback_result();
   }
-  u64 segment_samples = 0;
-  if (!EndGuestOcclusionQuery(segment_samples)) {
-    return write_fallback_result();
+  // The result is written once the GPU has passed this point (PollOcclusionResults); until then
+  // the guest sees the query as not finished, like on the console, and the GPU is not stalled.
+  pending_occlusion_results_.push_back(
+      {sample_count_addr, submission_current_, occlusion_reset_segments_});
+  if (pending_occlusion_results_.size() > kMaxPendingOcclusionResults) {
+    // Host query indices are reused in a ring: never let a pending result's segments be reused.
+    CheckSubmissionFence(pending_occlusion_results_.front().submission);
+    PollOcclusionResults();
   }
-  occlusion_samples_since_reset_ += segment_samples;
-  // Segments closed at earlier submission ends are complete too (older submissions).
-  for (u32 closed_index : occlusion_closed_segments_) {
-    occlusion_samples_since_reset_ += occlusion_query_readback_mapping_[closed_index];
-  }
-  occlusion_closed_segments_.clear();
-  WriteGuestOcclusionResult(sample_counts,
-                            NormalizeOcclusionSamples(occlusion_samples_since_reset_));
   // The counter keeps running until the next reset, so a later end includes these samples.
   BeginGuestOcclusionQuery(sample_count_addr);
   ++occlusion_log_ends_;
@@ -3907,8 +3905,8 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
     REX_ASSERT(!scratch_buffer_used_);
 
     if (active_occlusion_query_.valid && occlusion_query_heap_) {
-      // A query cannot span command lists: close the running segment here, keep its count for
-      // the guest's next end (it awaits a later submission) and resume in the next submission.
+      // A query cannot span command lists: close the running segment here (its count joins the
+      // guest's next end, which completes in a later submission) and resume in the next one.
       u32 host_index = active_occlusion_query_.host_index;
       deferred_command_list_.D3DEndQuery(occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION,
                                          host_index);
@@ -3916,7 +3914,7 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
         deferred_command_list_.D3DResolveQueryData(
             occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, host_index, 1,
             occlusion_query_readback_.Get(), sizeof(u64) * host_index);
-        occlusion_closed_segments_.push_back(host_index);
+        occlusion_reset_segments_.push_back(host_index);
       }
       occlusion_resume_address_ = active_occlusion_query_.sample_count_address;
       occlusion_resume_pending_ = true;
@@ -5378,40 +5376,58 @@ bool D3D12CommandProcessor::BeginGuestOcclusionQuery(u32 sample_count_address) {
   return true;
 }
 
-bool D3D12CommandProcessor::EndGuestOcclusionQuery(u64& samples_out) {
+bool D3D12CommandProcessor::EndGuestOcclusionQuery() {
   if (!GetXenosSettings().occlusion_query_enable.Get() || !occlusion_query_resources_available_ ||
-      !active_occlusion_query_.valid || !occlusion_query_heap_ || !occlusion_query_readback_) {
+      !active_occlusion_query_.valid || !occlusion_query_heap_ || !occlusion_query_readback_ ||
+      !occlusion_query_readback_mapping_) {
     return false;
   }
-
   u32 host_index = active_occlusion_query_.host_index;
   active_occlusion_query_ = {};
-
   if (!BeginSubmission(true)) {
     return false;
   }
-
   deferred_command_list_.D3DEndQuery(occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION,
                                      host_index);
   deferred_command_list_.D3DResolveQueryData(
       occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, host_index, 1,
       occlusion_query_readback_.Get(), sizeof(u64) * host_index);
-
-  if (!EndSubmission(false)) {
-    return false;
-  }
-
-  u64 query_submission = submission_current_ ? submission_current_ - 1 : 0;
-  CheckSubmissionFence(query_submission);
-  if (submission_completed_ < query_submission) {
-    return false;
-  }
-  if (!occlusion_query_readback_mapping_) {
-    return false;
-  }
-
-  samples_out = occlusion_query_readback_mapping_[host_index];
+  occlusion_reset_segments_.push_back(host_index);
   return true;
+}
+
+void D3D12CommandProcessor::PollOcclusionResults() {
+  if (pending_occlusion_results_.empty() || !occlusion_query_readback_mapping_) {
+    return;
+  }
+  submission_completed_ = std::max(submission_completed_, submission_fence_->GetCompletedValue());
+  while (!pending_occlusion_results_.empty() &&
+         pending_occlusion_results_.front().submission <= submission_completed_) {
+    const PendingOcclusionResult& result = pending_occlusion_results_.front();
+    u64 samples = 0;
+    for (u32 segment : result.segments) {
+      samples += occlusion_query_readback_mapping_[segment];
+    }
+    auto* sample_counts = GetPhysicalForWrite<xenos::DepthSampleCounts>(
+        physical_memory_, result.guest_address, sizeof(xenos::DepthSampleCounts));
+    if (sample_counts) {
+      WriteGuestOcclusionResult(sample_counts, NormalizeOcclusionSamples(samples));
+    }
+    pending_occlusion_results_.pop_front();
+  }
+}
+
+void D3D12CommandProcessor::PrepareForWait() {
+  // The guest may wait for a query result: submit the work holding it and deliver what is done.
+  if (!pending_occlusion_results_.empty() && submission_open_ &&
+      pending_occlusion_results_.back().submission >= submission_current_) {
+    EndSubmission(false);
+  }
+  PollOcclusionResults();
+}
+
+void D3D12CommandProcessor::OnWaitTick() {
+  PollOcclusionResults();
 }
 
 void D3D12CommandProcessor::AbandonGuestOcclusionQuery() {

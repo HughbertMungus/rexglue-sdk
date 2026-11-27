@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
@@ -838,6 +839,26 @@ bool PipelineCache::ConfigurePipeline(
 
   bool use_async = command_processor_.GetXenosSettings().async_shader_compilation.Get() &&
                    !creation_threads_.empty() && pixel_shader != nullptr;
+  // Synchronous translation / creation on the command processor stalls the guest's frame: log the
+  // slow ones (hitch hunting).
+  const auto sync_start = std::chrono::steady_clock::now();
+  struct SlowSyncLog {
+    std::chrono::steady_clock::time_point start;
+    bool use_async;
+    bool has_pixel_shader;
+    ~SlowSyncLog() {
+      if (use_async) {
+        return;
+      }
+      const double ms =
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+              .count();
+      if (ms > 20.0) {
+        REXGPU_WARN("PipelineCache: synchronous pipeline configuration took {:.1f} ms ({})", ms,
+                    has_pixel_shader ? "with a pixel shader" : "depth only, no pixel shader");
+      }
+    }
+  } slow_sync_log{sync_start, use_async, pixel_shader != nullptr};
 
   // Edge flags are not supported as polygon primitives are not.
   REX_ASSERT(register_file_.Get<xenos::reg::SQ_PROGRAM_CNTL>().vs_export_mode !=
