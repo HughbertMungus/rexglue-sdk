@@ -3456,6 +3456,14 @@ bool D3D12CommandProcessor::DownscaleScaledResolveToSharedMemory(u32 written_add
   // The centre sample of each scale_x * scale_y block is the 1x pixel (a corner one is part way
   // to the neighbour where the guest stretched a smaller source, e.g. Black Ops' LUT build).
   constants.half_pixel_offset = (constants.scale_x > 1 || constants.scale_y > 1) ? 1u : 0u;
+  // Even scales: average the middle samples of 8-bit-per-channel data (the 1x texel centre).
+  const xenos::TextureFormat dest_format =
+      static_cast<xenos::TextureFormat>(copy_dest_info.copy_dest_format);
+  constants.average_8bit_channels =
+      (pixel_size_log2 == 2 && (dest_format == xenos::TextureFormat::k_8_8_8_8 ||
+                                dest_format == xenos::TextureFormat::k_8_8_8_8_A))
+          ? 1u
+          : 0u;
   deferred_command_list_.D3DSetComputeRoot32BitConstants(
       static_cast<UINT>(ResolveDownscaleRootParameter::kConstants), sizeof(constants) / sizeof(u32),
       &constants, 0);
@@ -3628,6 +3636,7 @@ bool D3D12CommandProcessor::IssueCopyReadbackResolvePath() {
                                    (constants.scale_x > 1 || constants.scale_y > 1))
                                       ? 1u
                                       : 0u;
+    constants.average_8bit_channels = 0u;
     deferred_command_list_.D3DSetComputeRoot32BitConstants(
         static_cast<UINT>(ResolveDownscaleRootParameter::kConstants),
         sizeof(constants) / sizeof(u32), &constants, 0);

@@ -27,6 +27,10 @@ cbuffer XeResolveDownscaleConstants : register(b0) {
   // games, which at Nx resolution scaling shifts rendered content by
   // (N/2, N/2) host pixels.
   uint xe_downscale_half_pixel_offset;
+  // Non-zero for 32bpp data of four 8-bit channels: along an even scale axis the 1x texel centre
+  // lies between the two middle samples, so they are averaged per byte (exact where the guest
+  // stretched a smaller source with linear filtering, as Black Ops' colour-grading LUT at 2x).
+  uint xe_downscale_average_8bit_channels;
 };
 
 ByteAddressBuffer xe_resolve_source : register(t0);
@@ -36,6 +40,54 @@ RWByteAddressBuffer xe_resolve_dest : register(u0);
 // Max tile size at 1x is 32*32*8 bytes = 8KB for 64-bit pixels
 // We only need this for 8-bit and 16-bit where we coalesce to 32-bit stores
 groupshared uint gs_tile_data[32 * 32];
+
+// Byte offset in the scaled resolve data of host sample (sample_x, sample_y) of the 1x pixel at
+// byte_in_tile of tile tile_index (see the layout comment in main).
+uint XeDownscaleSourceOffset(uint tile_index, uint byte_in_tile, uint sample_x, uint sample_y) {
+  uint pixel_size_log2 = xe_downscale_pixel_size_log2;
+  uint scale_xy = xe_downscale_scale_x * xe_downscale_scale_y;
+  uint pixels_per_chunk = 16u >> pixel_size_log2;
+  uint chunk_pixel = (byte_in_tile & 15u) >> pixel_size_log2;
+  uint host_x = chunk_pixel * xe_downscale_scale_x + sample_x;
+  uint host_index = (host_x / pixels_per_chunk) * (xe_downscale_scale_y * pixels_per_chunk) +
+                    sample_y * pixels_per_chunk + (host_x % pixels_per_chunk);
+  return tile_index * (32u * 32u << pixel_size_log2) * scale_xy +
+         (byte_in_tile >> 4u) * 16u * scale_xy + (host_index << pixel_size_log2);
+}
+
+// Offset of 1x pixel (x, y) of a 32x32 block in a 32bpp tiled 4 KB tile (Xenos 2D tiling).
+uint XeTiledOffset32bpp(uint x, uint y) {
+  uint micro = ((x & 7u) + ((y & 0xEu) << 2u)) << 2u;
+  uint offset = ((micro & ~0xFu) << 1u) + (micro & 0xFu) + ((y & 1u) << 4u);
+  return ((offset & ~0x1FFu) << 3u) + ((y & 16u) << 7u) + ((offset & 0x1C0u) << 2u) +
+         (((((y & 8u) >> 2u) + (x >> 3u)) & 3u) << 6u) + (offset & 0x3Fu);
+}
+
+float4 XeUnpack8888(uint v) {
+  return float4(v & 0xFFu, (v >> 8u) & 0xFFu, (v >> 16u) & 0xFFu, v >> 24u);
+}
+
+// 2x host sample (i, j) of 1x pixel (x, y) of the tile, as 8-bit channels.
+float4 XeSample2x(uint tile_index, uint x, uint y, uint i, uint j) {
+  return XeUnpack8888(xe_resolve_source.Load(
+      XeDownscaleSourceOffset(tile_index, XeTiledOffset32bpp(x, y), i, j)));
+}
+
+// The 1x value along x from host row j of pixel row y: the two samples lie a quarter texel
+// either side of the centre, so they are averaged; at the block's first / last column the
+// outer one may have wrapped, so the inner one and the next inner sample are extrapolated.
+float4 XeReconstructX2x(uint tile_index, uint x, uint y, uint j) {
+  float4 v;
+  [branch] if (x == 0u) {
+    v = 1.5f * XeSample2x(tile_index, 0u, y, 1u, j) - 0.5f * XeSample2x(tile_index, 1u, y, 0u, j);
+  } else if (x == 31u) {
+    v = 1.5f * XeSample2x(tile_index, 31u, y, 0u, j) -
+        0.5f * XeSample2x(tile_index, 30u, y, 1u, j);
+  } else {
+    v = 0.5f * (XeSample2x(tile_index, x, y, 0u, j) + XeSample2x(tile_index, x, y, 1u, j));
+  }
+  return v;
+}
 
 // Thread group processes one 32x32 tile worth of output
 [numthreads(32, 32, 1)]
@@ -71,13 +123,7 @@ void main(uint3 xe_group_id : SV_GroupID,
     sample_y = xe_downscale_scale_y >> 1u;
   }
   uint byte_in_tile = pixel_index * pixel_size;
-  uint pixels_per_chunk = 16u >> xe_downscale_pixel_size_log2;
-  uint chunk_pixel = (byte_in_tile & 15u) >> xe_downscale_pixel_size_log2;
-  uint host_x = chunk_pixel * xe_downscale_scale_x + sample_x;
-  uint host_index = (host_x / pixels_per_chunk) * (xe_downscale_scale_y * pixels_per_chunk) +
-                    sample_y * pixels_per_chunk + (host_x % pixels_per_chunk);
-  uint src_offset = tile_index * tile_size_scaled + (byte_in_tile >> 4u) * 16u * scale_xy +
-                    host_index * pixel_size;
+  uint src_offset = XeDownscaleSourceOffset(tile_index, byte_in_tile, sample_x, sample_y);
 
   // Destination offset in 1x buffer
   uint dst_offset = tile_index * tile_size_1x +
@@ -139,8 +185,50 @@ void main(uint3 xe_group_id : SV_GroupID,
       }
       break;
     }
-    case 2: {  // 32-bit - direct copy
-      xe_resolve_dest.Store(dst_offset, xe_resolve_source.Load(src_offset));
+    case 2: {  // 32-bit - direct copy, or the average of the middle samples of 8-bit channels
+      [branch] if (xe_downscale_average_8bit_channels != 0u && xe_downscale_scale_x == 2u &&
+                   xe_downscale_scale_y == 2u) {
+        // 2x along both axes: reconstruct the 1x texel centre of each pixel (row, column) of the
+        // block. Rows at the 8-row band edges (where a 3D texture drawn as 2D, as Black Ops'
+        // colour-grading LUT, puts unrelated rows next to each other and the 2x samples blend
+        // them) are extrapolated from the inner samples instead of averaged across the edge;
+        // both are exact where the guest stretched a smaller source with linear filtering.
+        uint x = column;
+        uint y = row;
+        float4 v;
+        [branch] if ((y & 7u) == 0u) {
+          v = 1.5f * XeReconstructX2x(tile_index, x, y, 1u) -
+              0.5f * XeReconstructX2x(tile_index, x, y + 1u, 0u);
+        } else if ((y & 7u) == 7u) {
+          v = 1.5f * XeReconstructX2x(tile_index, x, y, 0u) -
+              0.5f * XeReconstructX2x(tile_index, x, y - 1u, 1u);
+        } else {
+          v = 0.5f * (XeReconstructX2x(tile_index, x, y, 0u) +
+                      XeReconstructX2x(tile_index, x, y, 1u));
+        }
+        uint4 b = uint4(clamp(round(v), 0.0f, 255.0f));
+        xe_resolve_dest.Store(tile_index * 4096u + XeTiledOffset32bpp(x, y),
+                              b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u));
+        break;
+      }
+      uint value = xe_resolve_source.Load(src_offset);
+      uint even_x = (xe_downscale_scale_x & 1u) == 0u && sample_x != 0u ? 1u : 0u;
+      uint even_y = (xe_downscale_scale_y & 1u) == 0u && sample_y != 0u ? 1u : 0u;
+      [branch] if (xe_downscale_average_8bit_channels != 0u && (even_x | even_y) != 0u) {
+        uint4 sum = uint4(0u, 0u, 0u, 0u);
+        uint count = 0u;
+        for (uint dy = 0u; dy <= even_y; ++dy) {
+          for (uint dx = 0u; dx <= even_x; ++dx) {
+            uint v = xe_resolve_source.Load(XeDownscaleSourceOffset(
+                tile_index, byte_in_tile, sample_x - dx, sample_y - dy));
+            sum += uint4(v & 0xFFu, (v >> 8u) & 0xFFu, (v >> 16u) & 0xFFu, v >> 24u);
+            ++count;
+          }
+        }
+        sum = (sum + (count >> 1u)) / count;
+        value = sum.x | (sum.y << 8u) | (sum.z << 16u) | (sum.w << 24u);
+      }
+      xe_resolve_dest.Store(dst_offset, value);
       break;
     }
     case 3: {  // 64-bit - direct copy
