@@ -657,7 +657,12 @@ void TextureCache::DestroyAllTextures(bool from_destructor) {
 
 TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key,
                                                          ScaledResolveDecision* decision_out) {
-  if (IsDrawResolutionScaled() && key.tiled && IsScaledResolveSupportedForFormat(key)) {
+  // 3D textures stay unscaled (lookup tables are addressed by value, not by screen position);
+  // small scaled resolves are also written to unscaled memory for them (D3D12 IssueCopy).
+  const bool unscaled_3d = key.dimension == xenos::DataDimension::k3D &&
+                           settings_.scaled_resolve_small_downscale_kb.Get() > 0;
+  if (IsDrawResolutionScaled() && key.tiled && !unscaled_3d &&
+      IsScaledResolveSupportedForFormat(key)) {
     xenos::GuestTextureLayout scaled_resolve_guest_layout = key.GetGuestLayout();
     if ((scaled_resolve_guest_layout.base.level_data_extent_bytes &&
          IsRangeScaledResolved(key.base_page << 12,

@@ -460,6 +460,8 @@ class D3D12CommandProcessor : public CommandProcessor {
   bool UpdateBindings(const D3D12Shader* vertex_shader, const D3D12Shader* pixel_shader,
                       ID3D12RootSignature* root_signature, bool shared_memory_is_uav);
   bool IssueCopyReadbackResolvePath();
+  /** Downscales the scaled resolve just written into the unscaled shared memory copy. */
+  bool DownscaleScaledResolveToSharedMemory(u32 written_address, u32 written_length);
   bool IssueDrawMemexportReadbackFullPath(u32 total_size);
   bool IssueDrawMemexportReadbackFastPath(u32 total_size);
 

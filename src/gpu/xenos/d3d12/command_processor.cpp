@@ -3380,11 +3380,95 @@ bool D3D12CommandProcessor::IssueCopy() {
   ReadbackResolveMode readback_mode =
       GetReadbackResolveMode(GetD3D12Settings().readback_resolve.Get());
   if (readback_mode == ReadbackResolveMode::kDisabled) {
-    u32 written_address, written_length;
-    return render_target_cache_->Resolve(physical_memory_, *shared_memory_, *texture_cache_,
-                                         written_address, written_length);
+    u32 written_address = 0, written_length = 0;
+    if (!render_target_cache_->Resolve(physical_memory_, *shared_memory_, *texture_cache_,
+                                       written_address, written_length)) {
+      return false;
+    }
+    // Small scaled resolves also go to unscaled memory, for the textures that are not scaled.
+    const i32 small_kb = GetXenosSettings().scaled_resolve_small_downscale_kb.Get();
+    if (texture_cache_->IsDrawResolutionScaled() && written_length && small_kb > 0 &&
+        written_length <= static_cast<u32>(small_kb) * 1024u) {
+      DownscaleScaledResolveToSharedMemory(written_address, written_length);
+    }
+    return true;
   }
   return IssueCopyReadbackResolvePath();
+}
+
+bool D3D12CommandProcessor::DownscaleScaledResolveToSharedMemory(u32 written_address,
+                                                                 u32 written_length) {
+  if (!resolve_downscale_pipeline_ || !resolve_downscale_root_signature_) {
+    return false;
+  }
+  xenos::reg::RB_COPY_DEST_INFO copy_dest_info =
+      register_file_->Get<xenos::reg::RB_COPY_DEST_INFO>();
+  const xenos::FormatInfo* format_info =
+      xenos::FormatInfo::Get(static_cast<u32>(copy_dest_info.copy_dest_format));
+  u32 bits_per_pixel = format_info->bits_per_pixel;
+  if (bits_per_pixel != 8 && bits_per_pixel != 16 && bits_per_pixel != 32 && bits_per_pixel != 64) {
+    return false;
+  }
+  u32 pixel_size_log2;
+  if (!rex::bit_scan_forward(bits_per_pixel >> 3, &pixel_size_log2)) {
+    return false;
+  }
+  u32 tile_count = written_length / (32 * 32 * (u32{1} << pixel_size_log2));
+  u32 scaled_length = static_cast<u32>(texture_cache_->GetCurrentScaledResolveRangeLength());
+  u64 scaled_address = texture_cache_->GetCurrentScaledResolveRangeStart();
+  ID3D12Resource* scaled_resolve_buffer = texture_cache_->GetCurrentScaledResolveBufferResource();
+  u64 scaled_buffer_base = static_cast<u64>(texture_cache_->GetCurrentScaledResolveBufferIndex())
+                           << 30;
+  if (!tile_count || !scaled_length || !scaled_resolve_buffer ||
+      scaled_address < scaled_buffer_base) {
+    return false;
+  }
+  if (!shared_memory_->RequestRange(written_address, written_length)) {
+    return false;
+  }
+  gpu::d3d12::objects::DescriptorCPUGPUHandlePair descriptors[2];
+  if (!RequestOneUseSingleViewDescriptors(2, descriptors)) {
+    return false;
+  }
+  ID3D12Device* device = GetD3D12Provider().GetDevice();
+  gpu::d3d12::objects::CreateBufferRawSRV(
+      device, descriptors[0].first, scaled_resolve_buffer,
+      rex::RoundUpPow2(scaled_length, static_cast<u32>(D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT)),
+      scaled_address - scaled_buffer_base);
+  gpu::d3d12::objects::CreateBufferRawUAV(
+      device, descriptors[1].first, shared_memory_->GetBuffer(),
+      rex::RoundUpPow2(written_length, static_cast<u32>(D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT)),
+      written_address);
+
+  PushUAVBarrier(scaled_resolve_buffer);
+  texture_cache_->TransitionCurrentScaledResolveRange(
+      D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  shared_memory_->UseForWriting();
+  SubmitBarriers();
+
+  SetExternalPipeline(resolve_downscale_pipeline_.Get());
+  deferred_command_list_.D3DSetComputeRootSignature(resolve_downscale_root_signature_.Get());
+  ResolveDownscaleConstants constants;
+  constants.scale_x = texture_cache_->GetDrawResolutionScaleX();
+  constants.scale_y = texture_cache_->GetDrawResolutionScaleY();
+  constants.pixel_size_log2 = pixel_size_log2;
+  constants.tile_count = tile_count;
+  // The centre sample of each scale_x * scale_y block is the 1x pixel (a corner one is part way
+  // to the neighbour where the guest stretched a smaller source, e.g. Black Ops' LUT build).
+  constants.half_pixel_offset = (constants.scale_x > 1 || constants.scale_y > 1) ? 1u : 0u;
+  deferred_command_list_.D3DSetComputeRoot32BitConstants(
+      static_cast<UINT>(ResolveDownscaleRootParameter::kConstants), sizeof(constants) / sizeof(u32),
+      &constants, 0);
+  deferred_command_list_.D3DSetComputeRootDescriptorTable(
+      static_cast<UINT>(ResolveDownscaleRootParameter::kSource), descriptors[0].second);
+  deferred_command_list_.D3DSetComputeRootDescriptorTable(
+      static_cast<UINT>(ResolveDownscaleRootParameter::kDestination), descriptors[1].second);
+  deferred_command_list_.D3DDispatch(tile_count, 1, 1);
+
+  shared_memory_->MarkUAVWritesCommitNeeded();
+  texture_cache_->TransitionCurrentScaledResolveRange(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  SubmitBarriers();
+  return true;
 }
 
 bool D3D12CommandProcessor::IssueCopyReadbackResolvePath() {

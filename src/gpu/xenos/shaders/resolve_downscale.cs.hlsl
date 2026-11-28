@@ -58,22 +58,26 @@ void main(uint3 xe_group_id : SV_GroupID,
   uint scale_xy = xe_downscale_scale_x * xe_downscale_scale_y;
   uint tile_size_scaled = tile_size_1x * scale_xy;
 
-  // Compute offset within each scaled block to sample from.
-  // Without half-pixel correction: sample from (0, 0) = linear offset 0.
-  // With half-pixel correction: sample from (scale/2, scale/2) to compensate
-  // for the D3D9-style half-pixel offset shifting content by (N/2, N/2) pixels
-  // at Nx resolution.
-  uint block_sample_offset = 0u;
+  // Scaled resolve layout: every 16-byte chunk of the 1x tiled data (16 / pixel_size pixels of
+  // one row) becomes a block of (16 / pixel_size * scale_x) x scale_y host pixels, stored as
+  // 16-byte pieces ordered by piece column, then host row (measured on a 32bpp 3x resolve:
+  // chunk pixel c's host pixels are at piece (c * 3 + i) / 4, row j, (c * 3 + i) % 4). The 1x
+  // pixel is the sample at (scale / 2, scale / 2) of its block with the half-pixel correction
+  // (the centre, where a stretched source lands on its texel), else at (0, 0).
+  uint sample_x = 0u;
+  uint sample_y = 0u;
   [branch] if (xe_downscale_half_pixel_offset != 0u && scale_xy > 1u) {
-    uint offset_x = xe_downscale_scale_x >> 1u;
-    uint offset_y = xe_downscale_scale_y >> 1u;
-    block_sample_offset = offset_x + offset_y * xe_downscale_scale_x;
+    sample_x = xe_downscale_scale_x >> 1u;
+    sample_y = xe_downscale_scale_y >> 1u;
   }
-
-  // Source offset: base of the scaled block plus offset within block
-  uint src_offset = tile_index * tile_size_scaled +
-                    pixel_index * pixel_size * scale_xy +
-                    block_sample_offset * pixel_size;
+  uint byte_in_tile = pixel_index * pixel_size;
+  uint pixels_per_chunk = 16u >> xe_downscale_pixel_size_log2;
+  uint chunk_pixel = (byte_in_tile & 15u) >> xe_downscale_pixel_size_log2;
+  uint host_x = chunk_pixel * xe_downscale_scale_x + sample_x;
+  uint host_index = (host_x / pixels_per_chunk) * (xe_downscale_scale_y * pixels_per_chunk) +
+                    sample_y * pixels_per_chunk + (host_x % pixels_per_chunk);
+  uint src_offset = tile_index * tile_size_scaled + (byte_in_tile >> 4u) * 16u * scale_xy +
+                    host_index * pixel_size;
 
   // Destination offset in 1x buffer
   uint dst_offset = tile_index * tile_size_1x +

@@ -83,6 +83,11 @@ class XenosSettings : public SettingOwner {
   REX_SETTING(bool, half_pixel_offset, true, "Enable half pixel offset");
   REX_SETTING(bool, resolve_resolution_scale_fill_half_pixel_offset, true,
               "Fill half pixel offset during resolution scale resolve");
+  REX_SETTING(i32, scaled_resolve_small_downscale_kb, 1024,
+              "With resolution scaling, resolves up to this size (KB) are also downscaled into "
+              "the unscaled guest memory copy on the GPU, and 3D textures are never scaled (a "
+              "3D lookup table drawn at 3x, as Black Ops' colour grading, banded). 0 = off",
+              Range{0, 1 << 20});
   REX_SETTING(bool, execute_unclipped_draw_vs_on_cpu, true,
               "Execute the unclipped draw vertex shader on the CPU");
   REX_SETTING(bool, execute_unclipped_draw_vs_on_cpu_with_scissor, false,
