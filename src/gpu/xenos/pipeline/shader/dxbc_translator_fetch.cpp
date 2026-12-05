@@ -1440,6 +1440,32 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
                                     std::to_underlying(SRVMainRegister::kBindfulTexturesStart) +
                                         texture_binding_index_signed);
         }
+        u32 layer_border_temp = UINT32_MAX;
+        u32 layer_border_flags_temp = UINT32_MAX;
+        if (is_stacked) {
+          layer_border_temp = PushSystemTemp();
+          layer_border_flags_temp = PushSystemTemp();
+          a_.OpUBFE(dxbc::Dest::R(layer_border_flags_temp, 0b0001), dxbc::Src::LU(2),
+                    dxbc::Src::LU(17), RequestTextureFetchConstantWord(tfetch_index, 0));
+          a_.OpIEq(dxbc::Dest::R(layer_border_flags_temp, 0b0001),
+                   dxbc::Src::R(layer_border_flags_temp, dxbc::Src::kXXXX), dxbc::Src::LU(3));
+          a_.OpUBFE(dxbc::Dest::R(layer_border_temp, 0b0001), dxbc::Src::LU(2), dxbc::Src::LU(0),
+                    RequestTextureFetchConstantWord(tfetch_index, 5));
+          a_.OpSwitch(dxbc::Src::R(layer_border_temp, dxbc::Src::kXXXX));
+          a_.OpCase(dxbc::Src::LU(std::to_underlying(xenos::BorderColor::k_ABGR_White)));
+          a_.OpMov(dxbc::Dest::R(layer_border_temp), dxbc::Src::LF(1.0f));
+          a_.OpBreak();
+          a_.OpCase(dxbc::Src::LU(std::to_underlying(xenos::BorderColor::k_ACBYCR_Black)));
+          a_.OpMov(dxbc::Dest::R(layer_border_temp), dxbc::Src::LF(0.5f, 0.0f, 0.5f, 0.0f));
+          a_.OpBreak();
+          a_.OpCase(dxbc::Src::LU(std::to_underlying(xenos::BorderColor::k_ACBCRY_Black)));
+          a_.OpMov(dxbc::Dest::R(layer_border_temp), dxbc::Src::LF(0.0f, 0.5f, 0.5f, 0.0f));
+          a_.OpBreak();
+          a_.OpDefault();
+          a_.OpMov(dxbc::Dest::R(layer_border_temp), dxbc::Src::LF(0.0f));
+          a_.OpBreak();
+          a_.OpEndSwitch();
+        }
         for (u32 layer = 0; layer < (layer_lerp_needed ? 2u : 1u); ++layer) {
           u32 layer_value_temp = system_temp_result_;
           if (layer) {
@@ -1509,6 +1535,23 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
             PopSystemTemp();
           }
           a_.OpEndIf();
+          if (is_stacked) {
+            a_.OpLT(dxbc::Dest::R(layer_border_flags_temp, 0b0010),
+                    dxbc::Src::R(coord_and_sampler_temp, dxbc::Src::kZZZZ), dxbc::Src::LF(0.0f));
+            a_.OpGE(dxbc::Dest::R(layer_border_flags_temp, 0b0100),
+                    dxbc::Src::R(coord_and_sampler_temp, dxbc::Src::kZZZZ),
+                    dxbc::Src::R(size_and_is_3d_temp, dxbc::Src::kZZZZ));
+            a_.OpOr(dxbc::Dest::R(layer_border_flags_temp, 0b0010),
+                    dxbc::Src::R(layer_border_flags_temp, dxbc::Src::kYYYY),
+                    dxbc::Src::R(layer_border_flags_temp, dxbc::Src::kZZZZ));
+            a_.OpAnd(dxbc::Dest::R(layer_border_flags_temp, 0b0010),
+                     dxbc::Src::R(layer_border_flags_temp, dxbc::Src::kYYYY),
+                     dxbc::Src::R(layer_border_flags_temp, dxbc::Src::kXXXX));
+            a_.OpIf(true, dxbc::Src::R(layer_border_flags_temp, dxbc::Src::kYYYY));
+            a_.OpMov(dxbc::Dest::R(layer_value_temp, used_result_nonzero_components),
+                     dxbc::Src::R(layer_border_temp));
+            a_.OpEndIf();
+          }
           if (layer) {
             REX_ASSERT(layer_value_temp != system_temp_result_);
             a_.OpAdd(dxbc::Dest::R(layer_value_temp, used_result_nonzero_components),
@@ -1519,6 +1562,10 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
             a_.OpEndIf();
             PopSystemTemp();
           }
+        }
+        if (is_stacked) {
+          PopSystemTemp();
+          PopSystemTemp();
         }
       }
       if (instr.dimension == xenos::FetchOpDimension::k3DOrStacked) {
@@ -1561,6 +1608,36 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
         a_.OpBreak();
         a_.OpEndSwitch();
       }
+      // num_format is applied after signedness. A fixed-point format's host view returns
+      // normalized values, so for an integer num_format restore the guest integer range here.
+      // Ported from Xenia Canary d119505289 ("Texture integer scaling fetches").
+      u32 integer_scale_bits_temp = PushSystemTemp();
+      u32 integer_scale_temp = PushSystemTemp();
+      dxbc::Dest integer_scale_bits_dest(
+          dxbc::Dest::R(integer_scale_bits_temp, used_result_nonzero_components));
+      dxbc::Src integer_scale_bits_src(dxbc::Src::R(integer_scale_bits_temp));
+      dxbc::Dest integer_scale_dest(
+          dxbc::Dest::R(integer_scale_temp, used_result_nonzero_components));
+      dxbc::Src integer_scale_src(dxbc::Src::R(integer_scale_temp));
+      MarkSystemConstantUsed(SystemConstants::Index::kTextureIntegerScaleBits);
+      dxbc::Src integer_scale_bits_packed(GetSystemConstantSrc(
+          offsetof(SystemConstants, texture_integer_scale_bits) + sizeof(u32) * tfetch_index,
+          dxbc::Src::kXXXX));
+      // Uniform early out: zero means leave the sample alone.
+      a_.OpIf(true, integer_scale_bits_packed);
+      a_.OpUBFE(integer_scale_bits_dest, dxbc::Src::LU(5), dxbc::Src::LU(0, 5, 10, 15),
+                integer_scale_bits_packed);
+      a_.OpAnd(integer_scale_dest, integer_scale_bits_src, dxbc::Src::LU(0xF));
+      a_.OpIAdd(integer_scale_dest, integer_scale_src, dxbc::Src::LU(1));
+      a_.OpUShR(integer_scale_bits_dest, integer_scale_bits_src, dxbc::Src::LU(4));
+      a_.OpIAdd(integer_scale_dest, integer_scale_src, -integer_scale_bits_src);
+      a_.OpIShL(integer_scale_dest, dxbc::Src::LU(1), integer_scale_src);
+      a_.OpIAdd(integer_scale_dest, integer_scale_src, dxbc::Src::LI(-1));
+      a_.OpUToF(integer_scale_dest, integer_scale_src);
+      a_.OpMul(dxbc::Dest::R(system_temp_result_, used_result_nonzero_components),
+               dxbc::Src::R(system_temp_result_), integer_scale_src);
+      a_.OpEndIf();
+      PopSystemTemp(2);
     }
     if (signs_temp != UINT32_MAX) {
       PopSystemTemp();

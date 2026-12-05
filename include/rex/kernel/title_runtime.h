@@ -22,6 +22,7 @@
 #include <rex/types.h>
 #include <rex/result.h>
 #include <rex/kernel/title_exit.h>
+#include <rex/kernel/title_debug_output.h>
 
 struct PPCFuncMapping;
 
@@ -178,6 +179,13 @@ class REX_KERNEL_API TitleRuntime final : public rex::NonCopyable {
 
   kernel::ITitleExit& GetTitleExit();
 
+  /**
+   * Returns the output that logs the debug text of the title as lines.
+   *
+   * @return The output, valid from Load until Unload.
+   */
+  kernel::ITitleDebugOutput& GetDebugOutput();
+
   kernel::INotificationBroadcaster& GetNotificationBroadcaster();
 
   filesystem::IFileSystem& GetFileSystem();
@@ -189,6 +197,15 @@ class REX_KERNEL_API TitleRuntime final : public rex::NonCopyable {
    *         the address.
    */
   [[nodiscard]] Result<::PPCFunc*> FindFunction(u32 address) const;
+
+  /**
+   * Gives a host function a guest address in the thunk pool after the executable's code, so guest
+   * code can call it through a function pointer.
+   *
+   * @return The address, valid from Load until Unload, or kRuntime when no thunk could be
+   *         allocated, such as before Load or with the pool full.
+   */
+  [[nodiscard]] Result<u32> AllocateThunk(::PPCFunc* func);
 
   /**
    * @return The settings, scope "title".

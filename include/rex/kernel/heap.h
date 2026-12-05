@@ -307,6 +307,14 @@ class REX_KERNEL_API BaseHeap {
    */
   bool QueryProtect(u32 address, u32* out_protect);
 
+  /**
+   * Returns the current protection mode and the state of the page containing the given address.
+   *
+   * @param out_protect Receives the MemoryProtectFlag bits.
+   * @param out_state Receives the MemoryAllocationFlag bits of the page state.
+   */
+  bool QueryProtect(u32 address, u32* out_protect, u32* out_state);
+
   /** Returns the strictest readability and writability for the range. */
   rex::memory::PageAccess QueryRangeAccess(u32 low_address, u32 high_address);
 
@@ -789,13 +797,13 @@ class REX_KERNEL_API GuestAddressSpace : public ISystemHeap {
   void PlotProfile();
 
   /**
-   * Initializes the per module function dispatch table at IMAGE_BASE + IMAGE_SIZE, indexed by
-   * (guest_addr - code_base) * 2. The function table calls are internally locked and may be made
-   * from any thread.
+   * Initializes the per module function dispatch table at table_base (IMAGE_BASE + IMAGE_SIZE
+   * unless the module's config places it), indexed by (guest_addr - code_base) * 2. The function
+   * table calls are internally locked and may be made from any thread.
    *
    * @param code_base The first guest address of the code.
    */
-  bool InitializeFunctionTable(u32 code_base, u32 code_size, u32 image_base, u32 image_size);
+  bool InitializeFunctionTable(u32 code_base, u32 code_size, u32 table_base);
   /**
    * Removes the function table of a module and releases its pages.
    *

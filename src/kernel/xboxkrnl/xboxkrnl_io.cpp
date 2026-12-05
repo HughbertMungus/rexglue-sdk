@@ -160,8 +160,9 @@ u32 NtCreateFile_entry(MappedU32 handle_out, u32 desired_access,
     // desired_access must carry the SYNCHRONIZE flag when synchronous.
     bool synchronous = (create_options & CreateOptions::kFileSynchronousIOAlert) ||
                        (create_options & CreateOptions::kFileSynchronousIONonAlert);
-    auto added =
-        kernel::GetCurrent().GetObjectTable().AddFile(std::move(opened->file), synchronous);
+    const bool unbuffered = (create_options & CreateOptions::kFileNoIntermediateBuffering) != 0;
+    auto added = kernel::GetCurrent().GetObjectTable().AddFile(std::move(opened->file), synchronous,
+                                                               unbuffered);
     if (added) {
       handle = *added;
       if (auto file = kernel::GetCurrent().GetObjectTable().Get(handle)) {
@@ -194,9 +195,11 @@ u32 NtCreateFile_entry(MappedU32 handle_out, u32 desired_access,
 
 u32 NtOpenFile_entry(MappedU32 handle_out, u32 desired_access,
                      GuestPtrT<X_OBJECT_ATTRIBUTES> object_attrs,
-                     GuestPtrT<X_IO_STATUS_BLOCK> io_status_block, u32 open_options) {
+                     GuestPtrT<X_IO_STATUS_BLOCK> io_status_block, u32 share_access,
+                     u32 open_options) {
   return NtCreateFile_entry(handle_out, desired_access, object_attrs, io_status_block, nullptr, 0,
-                            0, std::to_underlying(filesystem::Disposition::kOpen), open_options);
+                            share_access, std::to_underlying(filesystem::Disposition::kOpen),
+                            open_options);
 }
 
 /**
@@ -277,6 +280,9 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, MappedVoid apc_routine_p
         "{:#x} (apc_requested={}, apc_queued={})",
         result, apc_requested, apc_queued);
   }
+  if (signal_event && file->is_unbuffered && !file->is_synchronous) {
+    return X_STATUS_PENDING;
+  }
   return result;
 }
 
@@ -320,6 +326,10 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, MappedVoid apc_ro
     ev->Set();
   }
 
+  if (signal_event && file->is_unbuffered && !file->is_synchronous) {
+    return X_STATUS_PENDING;
+  }
+
   return result;
 }
 
@@ -361,6 +371,10 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, Mapped
 
   if (ev && signal_event) {
     ev->Set();
+  }
+
+  if (signal_event && file->is_unbuffered && !file->is_synchronous) {
+    return X_STATUS_PENDING;
   }
 
   return result;
@@ -420,8 +434,9 @@ u32 NtRemoveIoCompletion_entry(u32 handle, MappedU32 key_context, MappedU32 apc_
 
   REX_KERNEL_LOOKUP(port, IOCompletionObject, handle);
 
+  // A relative timeout is negative, so it needs all 64 bits.
   u64 timeout_ticks =
-      timeout ? static_cast<u32>(*timeout) : static_cast<u64>(std::numeric_limits<i64>::min());
+      timeout ? static_cast<u64>(*timeout) : static_cast<u64>(std::numeric_limits<i64>::min());
   IONotification notification;
   if (port->Wait(timeout_ticks, &notification)) {
     if (key_context) {

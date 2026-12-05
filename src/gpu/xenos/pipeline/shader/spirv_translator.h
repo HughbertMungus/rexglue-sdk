@@ -32,7 +32,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
  public:
   union Modification {
     /** Pipeline storage version, incremented when the layout changes incompatibly. */
-    static constexpr u32 kVersion = 12;
+    static constexpr u32 kVersion = 13;
 
     // NOLINTNEXTLINE(performance-enum-size): packed key bit field, MSVC packs per type
     enum class DepthStencilMode : u32 {
@@ -287,6 +287,13 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     u32 vertex_index_max;
     f32 tessellation_factor_range_min;
     f32 tessellation_factor_range_max;
+
+    /**
+     * Integer num_format on fixed-point textures, accessed as uint4[8] (std140). Each dword
+     * packs the scale that turns normalized host samples back into guest integer values,
+     * 5 bits per component: bits 0:3 = component bits - 1, bit 4 = signed. Zero means no scale.
+     */
+    alignas(16) u32 texture_integer_scale_bits[32];
   };
 
   enum ConstantBuffer : u8 {
@@ -736,6 +743,15 @@ class SPIRVShaderTranslator : public ShaderTranslator {
                                     u8 memexport_em_potentially_written_before,
                                     bool& predicate_written);
   /**
+   * Rounds a finite result of a host approximation to fewer mantissa bits. The exact precision
+   * and midpoint rounding of Xenos are not known.
+   *
+   * @param value The float result.
+   * @param mantissa_bits The mantissa bits to keep, 1 to 22.
+   * @return The rounded result. Infinity, NaN and signed zero are unchanged.
+   */
+  spv::Id ReduceFloatPrecision(spv::Id value, u32 mantissa_bits);
+  /**
    * Returns the float to write to the previous scalar register and the destination, or
    * spv::NoResult when it is ps itself in the retain_prev case. The result is a SPIR-V ID.
    *
@@ -815,9 +831,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
                                  xenos::TextureFilter min_filter, xenos::TextureFilter mip_filter,
                                  xenos::AnisoFilter aniso_filter);
   /**
-   * Samples with texture_parameters set up except for sampler. Optionally interpolates between an
-   * existing value and the new one, and the result may alias the first lerp endpoint but not across
-   * signedness.
+   * Samples with texture_parameters set up except for sampler.
    *
    * @param texture_parameters Sampling parameters, with the sampler left unset.
    * @param image_unsigned Unsigned texture ID.
@@ -827,17 +841,12 @@ class SPIRVShaderTranslator : public ShaderTranslator {
    * @param is_any_signed Bool ID that is true when any component is signed.
    * @param result_unsigned_out Receives the unsigned sample.
    * @param result_signed_out Receives the signed sample.
-   * @param lerp_factor Interpolation factor, or spv::NoResult for no interpolation.
-   * @param lerp_first_unsigned First unsigned interpolation endpoint.
-   * @param lerp_first_signed First signed interpolation endpoint.
    */
   void SampleTexture(spv::Builder::TextureParameters& texture_parameters,
                      spv::ImageOperandsMask image_operands_mask, spv::Id image_unsigned,
                      spv::Id image_signed, spv::Id sampler, spv::Id is_any_unsigned,
                      spv::Id is_any_signed, spv::Id& result_unsigned_out,
-                     spv::Id& result_signed_out, spv::Id lerp_factor = spv::NoResult,
-                     spv::Id lerp_first_unsigned = spv::NoResult,
-                     spv::Id lerp_first_signed = spv::NoResult);
+                     spv::Id& result_signed_out);
   /**
    * Returns the LOD queried with texture_parameters set up except for the sampler. The result is a
    * SPIR-V ID.
@@ -1088,6 +1097,7 @@ class SPIRVShaderTranslator : public ShaderTranslator {
     kSystemConstantEDRAMRTKeepMask,
     kSystemConstantEDRAMRTClamp,
     kSystemConstantEDRAMBlendConstant,
+    kSystemConstantTextureIntegerScaleBits,
   };
   spv::Id uniform_system_constants_;
   spv::Id uniform_float_constants_;

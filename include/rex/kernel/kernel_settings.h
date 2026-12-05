@@ -45,6 +45,8 @@ class REX_KERNEL_API KernelSettings final : public SettingOwner {
               "When a guest thread keeps polling an object with zero-timeout waits that time out "
               "(back to back, as yield_idle_streak counts them), sleep it this long before "
               "returning the timeout. 0 never sleeps");
+  REX_SETTING(std::string, debug_text_encoding, "utf8",
+              "Encoding of narrow debug text of the title", Allowed("utf8", "shift_jis"));
 
   KernelSettings();
 };

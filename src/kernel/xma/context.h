@@ -29,6 +29,19 @@ struct AVPacket;
 namespace rex::kernel {
 
 /**
+ * Loop points as the title passes them, 12 big endian bytes. XMASetLoopData takes a pointer to
+ * one and XMAInitializeContext reads the one embedded in XMA_CONTEXT_INIT.
+ */
+struct XMA_LOOP_DATA {
+  be_u32 loop_start;
+  be_u32 loop_end;
+  u8 loop_count;
+  u8 loop_subframe_end;
+  u8 loop_subframe_skip;
+};
+REX_STATIC_ASSERT_SIZE(XMA_LOOP_DATA, 12);
+
+/**
  * XMA context as laid out in physical memory, 64 bytes of big endian bitfields.
  * Loaded byte swapped so the bitfields apply.
  */
@@ -103,6 +116,15 @@ struct XMA_CONTEXT_DATA {
                           sizeof(XMA_CONTEXT_DATA) / 4);
   }
 
+  /** Takes the five loop fields from the title's loop data, every other field keeps its value. */
+  void SetLoopData(const XMA_LOOP_DATA& loop_data) {
+    loop_start = loop_data.loop_start;
+    loop_end = loop_data.loop_end;
+    loop_count = loop_data.loop_count;
+    loop_subframe_end = loop_data.loop_subframe_end;
+    loop_subframe_skip = loop_data.loop_subframe_skip;
+  }
+
   bool IsInputBufferValid(u8 buffer_index) const {
     return buffer_index == 0 ? input_buffer_0_valid : input_buffer_1_valid;
   }
@@ -169,6 +191,18 @@ class XMAContext {
   static const u32 kDecoderStartPadding = 192;
   static_assert(kDecoderStartPadding < kSamplesPerFrame,
                 "start padding must fit inside 1 decoded frame");
+
+  /**
+   * Reports whether the read offset sits on the loop end. A loop end below the packet header means
+   * the stream has none.
+   *
+   * @param data The context data.
+   * @return True when the context loops and the read offset equals the loop end.
+   */
+  static bool IsAtLoopEnd(const XMA_CONTEXT_DATA& data) {
+    return data.loop_count > 0 && data.loop_end >= kBitsPerPacketHeader &&
+           data.input_buffer_read_offset == data.loop_end;
+  }
 
   explicit XMAContext();
   ~XMAContext();

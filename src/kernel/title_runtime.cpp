@@ -145,6 +145,10 @@ kernel::ITitleExit& TitleRuntime::GetTitleExit() {
   return *state_;
 }
 
+kernel::ITitleDebugOutput& TitleRuntime::GetDebugOutput() {
+  return *state_;
+}
+
 kernel::INotificationBroadcaster& TitleRuntime::GetNotificationBroadcaster() {
   return state_->GetNotificationBroadcaster();
 }
@@ -160,6 +164,18 @@ Result<::PPCFunc*> TitleRuntime::FindFunction(u32 address) const {
     return Err<::PPCFunc*>(ErrorCategory::kNotFound, std::format("no function at {:08X}", address));
   }
   return func;
+}
+
+Result<u32> TitleRuntime::AllocateThunk(::PPCFunc* func) {
+  kernel::FunctionDispatcher* dispatcher = state_->GetFunctionDispatcher();
+  if (!dispatcher) {
+    return Err<u32>(ErrorCategory::kRuntime, "no title is loaded");
+  }
+  const u32 address = dispatcher->AllocateThunk(func, 0);
+  if (address == 0) {
+    return Err<u32>(ErrorCategory::kRuntime, "the thunk could not be allocated");
+  }
+  return address;
 }
 
 TitlePaths& TitleRuntime::GetTitlePaths() {
