@@ -421,6 +421,14 @@ void BuilderContext::EmitConditionalBranch(bool negate, std::string_view cond) {
       break;
 
     case TargetType::kUnknown:
+      // As for an unconditional b: a target inside the function being emitted has a label, even
+      // when the branch sits in a block the function absorbed from a neighbour's address range (a
+      // tail the compiler shared, as Black Ops 3's sub_824DEB48 jumping into sub_824DEC58).
+      if (target >= fn.GetBase() && target < fn.GetEnd()) {
+        Println("\tif ({}{}.{}) goto loc_{:08X};", negate ? "!" : "", CR(insn.operands[0]), cond,
+                target);
+        break;
+      }
       REXCG_ERROR("Unresolved conditional branch to 0x{:08X} from 0x{:08X}", target, base);
       Println("\t// ERROR: conditional branch to unknown address 0x{:08X}", target);
       Println("\tif ({}{}.{}) REXCPU_FATAL(\"Unresolved branch from 0x{:08X} to 0x{:08X}\");",
