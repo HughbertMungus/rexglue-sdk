@@ -88,6 +88,12 @@ class XenosSettings : public SettingOwner {
   REX_SETTING(bool, half_pixel_offset, true, "Enable half pixel offset");
   REX_SETTING(bool, resolve_resolution_scale_fill_half_pixel_offset, true,
               "Fill half pixel offset during resolution scale resolve");
+  REX_SETTING(bool, texture_integer_scale, false,
+              "Scale fetches of fixed-point textures with an integer num_format to the guest "
+              "integer range (upstream v0.13). Off by default: resolves still write integer "
+              "destinations as normalized values (Canary also packs them as integers), so the "
+              "pair came out up to 65535x too bright (Black Ops 2's 16_16_16_16 bloom chain "
+              "turned the match white)");
   REX_SETTING(i32, scaled_resolve_small_downscale_kb, 1024,
               "With resolution scaling, resolves up to this size (KB) are also downscaled into "
               "the unscaled guest memory copy on the GPU, and 3D textures are never scaled (a "
